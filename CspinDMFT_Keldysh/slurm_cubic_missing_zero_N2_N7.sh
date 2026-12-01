@@ -1,23 +1,19 @@
 #!/usr/bin/env bash
-# Missing zero-field sweep jobs, excluding N=7 at beta >= 4.
+# Missing cubic sweep outputs for zero field (N=2 and N=7, with N=7 beta < 4)
+# and uniform field 0.5 (FM and AFM at N=2,4,7,8).
 # Submit from CspinDMFT_Keldysh after creating logs/:
 #   mkdir -p logs
 #   sbatch slurm_cubic_missing_zero_N2_N7.sh
-# N=2 zero-field runs use 500000 real-time samples per core in the dedicated plan.
-# Preparation samples and all N=7 sample counts remain unchanged.
-# IDs retain their meaning in slurm_cubic_beta_sweep.sh and the sample plan:
-#   N=2 FM:  beta 1.5, 3, 3.5, 4.5       -> 72,144,168,216
-#   N=2 AFM: beta 1, 1.5, 3, 3.5, 4.5, 5 -> 51,75,147,171,219,243
-#   N=7 FM:  beta 3, 3.5                  -> 156,180
-#   N=7 AFM: beta 2.5, 3, 3.5             -> 135,159,183
-#SBATCH --job-name=cluster_keldysh_missing_zero
-#SBATCH --array=51,72,75,135,144,147,156,159,168,171,180,183,216,219,243
+# Task IDs use the base sweep ordering. The dedicated sample plan uses 500000
+# real-time samples per rank for N=2 zero field and base counts for uniform field.
+#SBATCH --job-name=cluster_keldysh_missing
+#SBATCH --array=19,22,37,43,46,61,67,70,76,85,91,94,100,103,109,115,118,124,127,133,135,136,139,142,147,148,151,154,156,157,159,160,163,166,169,171,172,175,180,181,183,184,187,190,193,196,199,202,205,208,211,214,219,223,226,229,232,235,238,241,244,247,250,253,256,259,262
 #SBATCH --nodes=1
 #SBATCH --ntasks=16
 #SBATCH --cpus-per-task=1
-#SBATCH --partition=med
-#SBATCH --mem-per-cpu=3G
-#SBATCH --time=8:00:00
+#SBATCH --partition=long
+#SBATCH --mem-per-cpu=4G
+#SBATCH --time=24:00:00
 #SBATCH --output=logs/slurm_%x_%A_%a.out
 #SBATCH --error=logs/slurm_%x_%A_%a.err
 
