@@ -329,7 +329,8 @@ std::shared_ptr<GaussianBlockFactors> symmetry_factors(
 }
 
 JointComplexGaussianSampler::FieldVector block_field(
-    const GaussianBlockFactors& factors,const JointComplexGaussianSampler::LatentVector& latent )
+    const GaussianBlockFactors& factors,const JointComplexGaussianSampler::LatentVector& latent,
+    size_t first_row=0)
 {
     if(latent.size()!=factors.rank)throw std::invalid_argument("Gaussian latent-state rank mismatch");
     JointComplexGaussianSampler::FieldVector field(factors.size,ComplexType{});
@@ -337,7 +338,7 @@ JointComplexGaussianSampler::FieldVector block_field(
     for(const auto& block:factors.blocks)
     {
         const auto& L=block.factor->L;
-        for(size_t i=0;i<L.rows();++i)
+        for(size_t i=0;i<L.rows();++i)if(block.rows[i]>=first_row)
         {
             ComplexType value{};
             for(size_t j=0;j<L.columns();++j)value+=L(i,j)*latent[offset+j];
@@ -349,14 +350,15 @@ JointComplexGaussianSampler::FieldVector block_field(
 }
 
 std::vector<JointComplexGaussianSampler::ContourFieldSample> block_batch(
-    JointComplexGaussianSampler& sampler,GaussianBlockFactors& factors,
-    std::mt19937& engine,const size_t count )
+    GaussianBlockFactors& factors,const size_t count,
+    const std::function<JointComplexGaussianSampler::LatentVector()>& draw_latent)
 {
     using Matrix=GaussianBlockFactors::BatchMatrix;
     Matrix latent(factors.rank,count);
     for(size_t sample=0;sample<count;++sample)
     {
-        const auto r=sampler.draw_latent(engine);
+        const auto r=draw_latent();
+        if(r.size()!=factors.rank)throw std::invalid_argument("Gaussian latent-state rank mismatch");
         for(size_t i=0;i<r.size();++i)latent(i,sample)=r[i];
     }
     std::vector<JointComplexGaussianSampler::ContourFieldSample> fields(count);
@@ -550,12 +552,29 @@ DenseComplexGaussianSampler::FieldVector DenseComplexGaussianSampler::field_from
     if(m_contour_scaling || !m_weight_roots.empty())for(size_t i=0;i<field.size();++i)field[i]/=weight_root(i);
     return field;
 }
+DenseComplexGaussianSampler::ContourFieldSample DenseComplexGaussianSampler::real_contour_field_from_latent(
+    const LatentVector& latent,size_t matsubara_size) const
+{
+    if(matsubara_size>size())throw std::invalid_argument("Matsubara rows exceed Gaussian field dimension");
+    ContourFieldSample sample{block_field(*m_factors,latent,matsubara_size)};
+    if(m_contour_scaling||!m_weight_roots.empty())
+        for(size_t i=matsubara_size;i<sample.edge_field.size();++i)
+            sample.edge_field[i]/=weight_root(i);
+    return sample;
+}
 DenseComplexGaussianSampler::FieldVector DenseComplexGaussianSampler::draw(std::mt19937& engine)
 { return field_from_latent(draw_latent(engine)); }
 std::vector<JointComplexGaussianSampler::ContourFieldSample>
 DenseComplexGaussianSampler::draw_contour_batch(std::mt19937& engine,size_t count)
 {
-    auto fields=block_batch(*this,*m_factors,engine,count);
+    return draw_contour_batch(count,[&](){return draw_latent(engine);});
+}
+
+std::vector<JointComplexGaussianSampler::ContourFieldSample>
+DenseComplexGaussianSampler::draw_contour_batch(size_t count,
+    const std::function<LatentVector()>& draw_latent)
+{
+    auto fields=block_batch(*m_factors,count,draw_latent);
     if(m_contour_scaling || !m_weight_roots.empty())for(auto& sample:fields)
         for(size_t i=0;i<sample.edge_field.size();++i)sample.edge_field[i]/=weight_root(i);
     return fields;

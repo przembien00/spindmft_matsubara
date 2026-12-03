@@ -108,6 +108,9 @@ class DenseComplexGaussianSampler : public JointComplexGaussianSampler
     LatentVector draw_latent( std::mt19937& engine ) override;
     FieldVector field_from_latent( const LatentVector& latent ) override;
     FieldVector draw( std::mt19937& engine ) override;
+    // Keep the contour layout intact, with zeros in the unused Matsubara rows.
+    ContourFieldSample real_contour_field_from_latent(
+        const LatentVector& latent,size_t matsubara_size) const;
 
     RealType reconstruction_error() const override;
     size_t numerical_rank() const { return latent_dimension(); }
@@ -119,6 +122,10 @@ class DenseComplexGaussianSampler : public JointComplexGaussianSampler
     ComplexDynamicMatrix leading_factor_rows(size_t rows) const;
     std::vector<ContourFieldSample> draw_contour_batch(
         std::mt19937& engine,size_t count ) override;
+    // Use the same block product with caller-supplied latent draws, e.g.
+    // those restricted to a conditional Gaussian subspace.
+    std::vector<ContourFieldSample> draw_contour_batch(size_t count,
+        const std::function<LatentVector()>& draw_latent);
 
  private:
     void validate_reconstruction(RealType tolerance) const;

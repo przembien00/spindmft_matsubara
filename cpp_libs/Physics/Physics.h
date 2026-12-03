@@ -36,7 +36,9 @@ struct Parameter
 struct DiagonalSpinCorrelation
 {
     DiagonalSpinCorrelation() = default;
-    DiagonalSpinCorrelation( const std::string& name, const RealType& c_tscale = RealType{1.0}, const RealType& c_periodtime = RealType{1.0} );
+    DiagonalSpinCorrelation( const std::string& name, const RealType& c_tscale = RealType{1.0},
+                             const RealType& c_periodtime = RealType{1.0},
+                             const RealType& decay_rate = RealType{1.0} );
     std::vector<Parameter> m_parameters{};
     std::function< RealType(const RealType&) > f; // returns the correlation in dependence of time and normalized to 1
     std::vector<RealType> create_discretization( const RealType& dt, const size_t num_points, const RealType& spin ) const; // returns a discretization of the correlation normalized to the spin length
@@ -154,7 +156,8 @@ struct LocalExtraInteraction
 // ==== IMPLEMENTATION OF DIAGONAL SPIN CORRELATION CLASS =====
 // ============================================================
 // constructor
-inline DiagonalSpinCorrelation::DiagonalSpinCorrelation( const std::string& name, const RealType& c_tscale, const RealType& c_periodtime ):
+inline DiagonalSpinCorrelation::DiagonalSpinCorrelation( const std::string& name, const RealType& c_tscale,
+                                                         const RealType& c_periodtime, const RealType& decay_rate ):
     m_name( name )
 {
     if( m_name == "imagtime" )
@@ -194,6 +197,19 @@ inline DiagonalSpinCorrelation::DiagonalSpinCorrelation( const std::string& name
         f = [c_periodtime]( const RealType& t ) -> RealType
         {
             return std::cos( 2*M_PI/c_periodtime * t );
+        };
+    }
+    else if( m_name == "imagtime-plateau" )
+    {
+        m_parameters.emplace_back( Parameter{ "c_tscale", c_tscale } );
+        m_parameters.emplace_back( Parameter{ "imagtime_decay_rate", decay_rate } );
+        // A static one-third contribution plus a symmetric thermal exponential.
+        const RealType normalization=RealType{1.}+std::exp(-decay_rate*std::abs(c_tscale));
+        f = [c_tscale,decay_rate,normalization]( const RealType& t ) -> RealType
+        {
+            const RealType decay=std::exp(-decay_rate*std::abs(t))
+                +std::exp(-decay_rate*std::abs(c_tscale-t));
+            return (RealType{1.}+RealType{2.}*decay/normalization)/RealType{3.};
         };
     }
     else
