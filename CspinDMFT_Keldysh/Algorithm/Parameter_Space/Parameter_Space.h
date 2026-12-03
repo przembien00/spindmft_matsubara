@@ -47,7 +47,7 @@ public:
     double absolute_iteration_error_tolerance=0.,iteration_error_sigma_threshold=5.;
     bool check_gaussian_reconstruction=false;
     double covariance_tolerance=1e-10,takagi_tolerance=1e-8,minimum_phase_magnitude=1e-6;
-    std::string init_corr_mode="generate",initial_correlations_src_file,init_diag_corr="imagtime",init_nondiag_corr="zero";
+    std::string init_corr_mode="generate",initial_correlations_src_file,init_diag_corr="imagtime-plateau",init_nondiag_corr="zero";
     bool extrapolate_initial_spin_correlations=false;
     double correlation_periods=1.;
     std::string information_text,project_name,dst_project_name,filename_extension;

@@ -29,4 +29,5 @@ else
     exit 1
 fi
 export SAMPLE_PLAN="$(dirname "$sweep")/Timing/cubic_beta_sweep/sample_plan_missing_zero_N2_N7.tsv"
+export KELDYSH_SAMPLING_STRATEGY=independent
 exec bash "$sweep"

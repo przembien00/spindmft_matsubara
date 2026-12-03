@@ -68,12 +68,21 @@ bool RunTimeData::record(const ParameterSpace& p,const Model& model,const Correl
     bool fixed=prep || p.iteration_error_mode=="absolute"
         ?error.absolute<=preparation_threshold(p,model)
         :error.standardized<=p.iteration_error_sigma_threshold && error.absolute<ceiling;
+    double closure_residual=0.;
+    for(C value:statistics.closure) {
+        const double deviation=std::abs(value-C(1.));
+        closure_residual=std::max(closure_residual,std::isfinite(deviation)
+            ?deviation:std::numeric_limits<double>::infinity());
+    }
+    // Error bars can grow with the unstable estimate. An order-one failure of
+    // contour normalization or a collapsed effective sample size rules out feedback.
+    const bool unstable_closure=closure_residual>=1.;
+    const bool unstable_weights=!std::isfinite(statistics.effective_sample_size) || statistics.effective_sample_size<=1.;
     if(!p.self_consistency) statistics.termination=p.uses_harmonic_bath()?"prescribed harmonic bath":"no self consistency";
+    else if(!prep && (unstable_closure || unstable_weights)) statistics.termination=unstable_real_time_estimate;
     else if(fixed && diagnostics) statistics.termination="by convergence";
     else if(stop_requested) statistics.termination="by hand";
     else if(statistics.num_Iterations>=(prep?p.Preparation_Iteration_Limit:p.Iteration_Limit)) statistics.termination="by iteration limit";
-    double closure_residual=0.;
-    for(C value:statistics.closure) closure_residual=std::max(closure_residual,std::abs(value-C(1.)));
     const auto format=[&](double value) { return print::round_value_to_string(value,p.num_PrintDigits); };
     print::print_R0(rank,std::string{"Iteration step finished:\n"}
         +print::quantity_to_output_line(36,p.uses_harmonic_bath()?"initial-guess difference (unused)":prep
@@ -90,7 +99,11 @@ bool RunTimeData::record(const ParameterSpace& p,const Model& model,const Correl
             +print::quantity_to_output_line(36,"zero-modulus rejection rate",format(statistics.zero_modulus_rejection_rate)));
     if(statistics.termination=="by convergence")
         print::print_R0(rank,"\033[1;32mTerminating: fixed point and contour diagnostics converged.\033[0m\n");
-    else if(statistics.termination=="by iteration limit")
+    else if(statistics.termination==unstable_real_time_estimate) {
+        print::print_R0(rank,"\033[1;31mTerminating before feedback: unstable real-time estimate.\033[0m\n");
+        if(unstable_closure) print::print_R0(rank,"Closed-contour trace residual reached or exceeded 1.\n");
+        if(unstable_weights) print::print_R0(rank,"Complex-weight N_eff must be finite and greater than 1.\n");
+    } else if(statistics.termination=="by iteration limit")
         print::print_R0(rank,"\033[1;31mTerminating because the iteration limit was reached.\033[0m\n");
     return !statistics.termination.empty();
 }

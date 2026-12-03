@@ -90,7 +90,7 @@ There is no combined `State` object.
 The preparation classes have no real-time dimension, including no singleton
 time slice. Their public accessors take only spin/site and imaginary-time
 indices. The real-time classes add the explicit time index. Each stage uses a
-second correlation and magnetization variable for the next iteration, then swaps those buffers after computing the residual. Statistical
+second correlation and magnetization variable for the next iteration, then swaps those buffers if the loop continues. Statistical
 errors, closure measurements, sampling diagnostics and their histories live
 in `runtime.preparation` and `runtime.real_time`. Storage receives the final
 observable variables and reads their statistics from runtime data.
@@ -205,9 +205,13 @@ fixed propagator name. `delta_real_t = Tmax/numRealTimeSteps` is the measurement
 spacing. `delta_real_propagation_t = delta_real_t/realTimeSubsteps` is the
 integration substep; refining it also refines the sampled real-time field grid.
 
-The cluster solver reports `complex-weight N_eff` for both sampling modes;
-this quantity does not measure pCN autocorrelation. It is not relabeled as
-the staged solver's `minimum autocorrelation N_eff`.
+The cluster solver reports `complex-weight N_eff` for both sampling modes.
+This quantity measures cancellation and concentration of the partition weights.
+Real-time self-consistency stops before feedback if the maximum closed-contour
+trace deviation from one reaches 1, or if `complex-weight N_eff` is nonfinite
+or at most 1. These checks also apply when the standardized residual is small.
+The run exits with status 3 and saves the rejected estimate and its diagnostics,
+along with the frozen Matsubara preparation, under `NOT_CONVERGED`.
 
 Exact connected blocks are scaled during extraction, identical blocks share
 factors, and one real lift is overwritten by the symmetric eigensolver. Only
@@ -223,9 +227,17 @@ records `parameters/check_gaussian_reconstruction` as a yes/no attribute.
 Skipped entries in `gaussian_factor_reconstruction_errors` are NaN, and the
 unchecked residual does not enter convergence.
 
-Measurements reuse adjacent response propagators and transformed spin operators, and build only requested Matsubara insertions. Partition-only
-pCN proposals retain a running imaginary-time product without observable arrays.
+Measurements reuse adjacent response propagators and transformed spin operators
+and build only requested Matsubara insertions. pCN stores the proposal's
+imaginary-time steps and prefixes during the acceptance test. An accepted
+proposal supplies the path for measurement, and its insertions are built on
+first use. A rejection reuses the full preparation measurement or reuses the
+Matsubara insertions with freshly drawn real-time fields. The real-time field
+draw evaluates only the real-time rows of the joint factor.
 Generated initialization skips isolated correlations unless requested.
+Generated preparation defaults to `--initdcorr=imagtime-plateau`, the positive
+on-site initializer with a unit decay rate. For spin ½ it starts at 1/4
+and approaches 1/12 away from both endpoints at low temperature.
 
 `numSamplesPerSet` still defaults to one. Larger batches can reduce Gaussian
 draw time, with additional memory proportional to batch size; tune them for the
@@ -393,9 +405,10 @@ self-consistency or resume a Markov chain. With no path, the auto-generated
 destination filename is used. `--initmode=import --impcorrfile=...` is the
 cluster spelling of the same operation.
 
-Generated initial correlations use the shared Physics functions:
-`imagtime`, `const`, `exponential`, `Gaussian`, or `cos`; `zero` is also
-available. `initndcorr=zero/sin` controls off-diagonal guesses. The optional
+Generated initial correlations use the shared Physics functions. Diagonal guesses
+default to `imagtime-plateau`. Other options include `imagtime`, `const`,
+`exponential`, `Gaussian`, `cos`, and `zero`. `initndcorr=zero/sin` controls
+off-diagonal guesses. The optional
 `initdcorr=isolated --initndcorr=isolated` uses exact isolated-cluster Gibbs
 correlations instead.
 

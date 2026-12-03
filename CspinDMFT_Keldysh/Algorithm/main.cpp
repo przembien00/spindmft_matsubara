@@ -1,5 +1,6 @@
 #include "main_header.h"
 #include <mpi.h>
+#include <optional>
 
 int main(int argc,char** argv) {
     MPI_Init(&argc,&argv);
@@ -40,20 +41,21 @@ int main(int argc,char** argv) {
         timing::DurationEstimator progress(rank,pcn?"pCN simulation":"Monte-Carlo simulation",
             {samples},{"sampling"},true);
         std::vector<Sampler::ContourFieldSample> batch;
+        std::optional<func::PreparationSample> sample;
         for(size_t index=0;index<samples;++index) {
             const double sample_start=MPI_Wtime();
-            Field field;
             if(pcn) {
-                chain->step();
-                field=chain->draw_field();
+                if(chain->step() || !sample) sample=chain->measure_preparation();
             } else {
                 if(index%parameters.num_SamplesPerSet==0)
                     batch=sampler.draw_contour_batch(engine,std::min(parameters.num_SamplesPerSet,samples-index));
-                field=std::move(batch[index%parameters.num_SamplesPerSet].edge_field);
+                const auto field=std::move(batch[index%parameters.num_SamplesPerSet].edge_field);
+                sample=func::measure<MatsubaraCorrelations>(model,parameters,parameters.preparation_layout,
+                    field,mean);
             }
-            const auto sample=func::measure<MatsubaraCorrelations>(model,parameters,parameters.preparation_layout,field,mean);
-            func::accumulate_sample(next_preparation_correlations,next_preparation_magnetization,sample,pcn?1./chain->weight():1.);
-            func::record_sample_statistics(runtime.preparation,sample,pcn?1./chain->weight():1.);
+            const double normalization=pcn?1./chain->weight():1.;
+            func::accumulate_sample(next_preparation_correlations,next_preparation_magnetization,*sample,normalization);
+            func::record_sample_statistics(runtime.preparation,*sample,normalization);
             progress.obtain(timing::DurationQuantity{"sampling",MPI_Wtime()-sample_start});
         }
         clock.measure("Matsubara sampling");
@@ -118,18 +120,20 @@ int main(int argc,char** argv) {
         std::vector<Sampler::ContourFieldSample> batch;
         for(size_t index=0;index<samples;++index) {
             const double sample_start=MPI_Wtime();
-            Field field;
-            if(pcn) {
-                chain->step();
-                field=chain->draw_field();
-            } else {
+            const auto sample=[&] {
+                if(pcn) {
+                    chain->step();
+                    return chain->measure_real_time(parameters.real_time_layout,mean);
+                }
                 if(index%parameters.num_SamplesPerSet==0)
                     batch=sampler.draw_contour_batch(engine,std::min(parameters.num_SamplesPerSet,samples-index));
-                field=std::move(batch[index%parameters.num_SamplesPerSet].edge_field);
-            }
-            const auto sample=func::measure<ContourCorrelations>(model,parameters,parameters.real_time_layout,field,mean);
-            func::accumulate_sample(next_correlations,next_magnetization,sample,pcn?1./chain->weight():1.);
-            func::record_sample_statistics(runtime.real_time,sample,pcn?1./chain->weight():1.);
+                const auto field=std::move(batch[index%parameters.num_SamplesPerSet].edge_field);
+                return func::measure<ContourCorrelations>(model,parameters,parameters.real_time_layout,
+                    field,mean);
+            }();
+            const double normalization=pcn?1./chain->weight():1.;
+            func::accumulate_sample(next_correlations,next_magnetization,sample,normalization);
+            func::record_sample_statistics(runtime.real_time,sample,normalization);
             progress.obtain(timing::DurationQuantity{"sampling",MPI_Wtime()-sample_start});
         }
         clock.measure("mixed real-time sampling");
@@ -143,17 +147,19 @@ int main(int argc,char** argv) {
         runtime.real_time.acceptance_rate=rates[0]/double(ranks);
         runtime.real_time.zero_modulus_rejection_rate=rates[1]/double(ranks);
         clock.measure("MPI communication");
-        runtime.record(parameters,model,correlations,magnetization,next_correlations,next_magnetization,rank);
-        std::swap(correlations,next_correlations);
-        std::swap(magnetization,next_magnetization);
+        if(!runtime.record(parameters,model,correlations,magnetization,next_correlations,next_magnetization,rank)) {
+            std::swap(correlations,next_correlations);
+            std::swap(magnetization,next_magnetization);
+        }
         clock.measure("iteration-step finalization");
         clock.finish_iteration(false);
     }
     clock.finish_stage(false);
     stoc::HDF5_Storage storage(rank,parameters,runtime.real_time.termination);
-    storage.store_main(parameters,model,runtime,correlations,magnetization);
+    storage.store_main(parameters,model,runtime,next_correlations,next_magnetization);
     storage.store_preparation(parameters,model,runtime,preparation_correlations,preparation_magnetization);
     clock.measure("storing"); clock.stop(); storage.store_time(clock); storage.finalize();
-    const int result=runtime.real_time.termination=="by iteration limit"?3:0;
+    const auto& termination=runtime.real_time.termination;
+    const int result=(termination=="by iteration limit" || termination==rtd::unstable_real_time_estimate)?3:0;
     MPI_Finalize(); return result;
 }

@@ -90,7 +90,7 @@ ParameterSpace::ParameterSpace(int argc,char* const argv[],int world_size,int ra
       ("takagiTolerance",po::value(&takagi_tolerance)->default_value(takagi_tolerance),"Takagi reconstruction tolerance")
       ("minimumPhaseMagnitude",po::value(&minimum_phase_magnitude)->default_value(minimum_phase_magnitude),"minimum resolved |sum Z|/sum |Z|")
       ("initmode",po::value(&init_corr_mode)->default_value(init_corr_mode),"generate or import")
-      ("initdcorr",po::value(&init_diag_corr)->default_value(init_diag_corr),"imagtime, const, exponential, Gaussian, cos, isolated or zero")
+      ("initdcorr",po::value(&init_diag_corr)->default_value(init_diag_corr),"imagtime, imagtime-plateau, const, exponential, Gaussian, cos, isolated or zero")
       ("initndcorr",po::value(&init_nondiag_corr)->default_value(init_nondiag_corr),"zero, sin or isolated")
       ("corrperiods",po::value(&correlation_periods)->default_value(correlation_periods),"number of initial cosine/sine periods on [0,beta]")
       ("loadinit","import initial preparation correlations")
@@ -229,7 +229,7 @@ void ParameterSpace::validate() const {
     if(!one_of(extra_interaction,{"none","quadrupolar"}) || !one_of(bath,{"selfconsistent","harmonic"}) || !(bath_frequency>0) || bath_coupling<0
        || !std::isfinite(bath_frequency+bath_coupling) || std::string("xyz").find(bath_component)==std::string::npos)
         throw std::invalid_argument("invalid local interaction or bath");
-    if(!one_of(init_corr_mode,{"generate","import"}) || !one_of(init_diag_corr,{"imagtime","zero","const","exponential","Gaussian","cos","isolated"}) || !one_of(init_nondiag_corr,{"zero","sin","isolated"}))
+    if(!one_of(init_corr_mode,{"generate","import"}) || !one_of(init_diag_corr,{"imagtime","imagtime-plateau","zero","const","exponential","Gaussian","cos","isolated"}) || !one_of(init_nondiag_corr,{"zero","sin","isolated"}))
         throw std::invalid_argument("invalid initialization option");
     if(!(correlation_periods>0) || !std::isfinite(correlation_periods)) throw std::invalid_argument("corrperiods must be positive and finite");
     if(num_PrintDigits<1 || num_PrintDigits>12) throw std::invalid_argument("numPrintDigits must be in [1,12]");

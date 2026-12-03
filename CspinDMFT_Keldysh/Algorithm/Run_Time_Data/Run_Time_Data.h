@@ -1,6 +1,7 @@
 #pragma once
 #include "../Functions/Functions.h"
 namespace CspinDMFT::Run_Time_Data {
+inline constexpr char unstable_real_time_estimate[]="by unstable real-time estimate";
 struct IterationResidual { double absolute=0.,standardized=0.; };
 struct StageData {
     std::string termination;

@@ -18,6 +18,18 @@ struct BasicSample {
 };
 using PreparationSample=BasicSample<MatsubaraCorrelations>;
 using RealTimeSample=BasicSample<ContourCorrelations>;
+struct MatsubaraPath {
+    std::vector<Matrix> steps,prefix;
+    C partition{};
+};
+// A null path requests the partition alone and keeps only a running product.
+C propagate_matsubara(const Model&,const ParameterSpace&,const Layout&,const Field&,
+    const std::vector<C>& mean,MatsubaraPath* path);
+// Reuse insertions only when they were built for this exact path.
+template<class Correlations>
+BasicSample<Correlations> measure_from_matsubara(const Model&,const ParameterSpace&,const Layout&,
+    const Field&,const std::vector<C>& mean,const MatsubaraPath&,std::vector<Matrix>& insertions,
+    bool reuse_insertions=false);
 // partition_only returns just the partition; all observable containers are empty.
 template<class Correlations>
 BasicSample<Correlations> measure(const Model&,const ParameterSpace&,const Layout&,const Field&,const std::vector<C>& mean,bool partition_only=false);

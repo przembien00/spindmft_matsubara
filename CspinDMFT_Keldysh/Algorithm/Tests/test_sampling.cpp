@@ -95,6 +95,28 @@ void check_invalid_denominator(int rank,int ranks) {
     catch(const std::runtime_error& e) { caught=std::string(e.what())=="unresolved jackknife denominator"; }
     if(!caught) throw std::runtime_error("invalid rank-local denominator must fail on every rank");
 }
+void check_rejected_feedback(int rank) {
+    ParameterSpace p;
+    p.correlation_symmetry_type='A';
+    p.num_RealTimeSteps=1;
+    Model model;
+    model.sites=1;
+    model.spins={.5};
+    model.correlation_categories={{0,0}};
+    const ContourCorrelations x(2,1,p.num_TimeSteps+1,'A',model.correlation_categories);
+    const TimeMagnetization m(2,1,'A');
+    for(bool failed_closure:{false,true}) for(bool collapsed_weights:{false,true}) {
+        Run_Time_Data::RunTimeData runtime(p,model);
+        runtime.real_time.closure={1.,C(1.,failed_closure?3.3973:.01)};
+        runtime.real_time.effective_sample_size=collapsed_weights?.5252:221.1868;
+        runtime.real_time.average_phase=.9654;
+        // Even a zero fixed-point residual cannot override either failure.
+        runtime.record(p,model,x,m,x,m,rank);
+        const auto expected=failed_closure || collapsed_weights
+            ?Run_Time_Data::unstable_real_time_estimate:"by convergence";
+        if(runtime.real_time.termination!=expected) throw std::runtime_error("real-time feedback diagnostics");
+    }
+}
 }
 int main(int argc,char** argv) {
     MPI_Init(&argc,&argv);
@@ -105,6 +127,7 @@ int main(int argc,char** argv) {
             check<ContourCorrelations>(rank,ranks,pcn,symmetry);
         }
         check_invalid_denominator(rank,ranks);
+        check_rejected_feedback(rank);
         if(rank==0) std::cout<<"distributed jackknife agrees with pooled reference on "<<ranks<<" ranks\n";
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n'; MPI_Abort(MPI_COMM_WORLD,1);

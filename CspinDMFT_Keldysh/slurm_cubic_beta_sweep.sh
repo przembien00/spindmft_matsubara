@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# 8 configurations x 3 field cases x 11 beta values = 264 independent jobs.
+# 6 configurations x 3 field cases x 11 beta values = 198 pCN jobs.
 # Recommended submission (creates logs before Slurm opens its output files):
 #   bash CspinDMFT_Keldysh/slurm_cubic_beta_sweep.sh --submit
+# A single array uses the 30-hour limit so it can include seven-spin jobs.
 # Inspect a command without running it:
 #   bash CspinDMFT_Keldysh/slurm_cubic_beta_sweep.sh --dry-run 0
-#SBATCH --job-name=cluster_keldysh_cubic
-#SBATCH --array=0-263
+#SBATCH --job-name=cluster_keldysh_cubic_pcn
+#SBATCH --array=0-197
 #SBATCH --nodes=1
 #SBATCH --ntasks=16
 #SBATCH --cpus-per-task=1
-#SBATCH --partition=med
+#SBATCH --partition=long
 #SBATCH --mem-per-cpu=4G
-#SBATCH --time=8:00:00
+#SBATCH --time=30:00:00
 #SBATCH --output=logs/slurm_%x_%A_%a.out
 #SBATCH --error=logs/slurm_%x_%A_%a.err
 
@@ -28,20 +29,36 @@ if [[ ! -f "${script_dir}/benchmark_cubic_sweep.py" && -n "${SLURM_SUBMIT_DIR:-}
         exit 1
     fi
 fi
+sampling_strategy="${KELDYSH_SAMPLING_STRATEGY:-pcn}"
+case "$sampling_strategy" in
+    pcn)
+        plan_name=sample_plan_pcn.tsv
+        sweep_name=Cubic_beta_sweep_pcn
+        sizes=(2 4 7)
+        ;;
+    independent)
+        plan_name=sample_plan.tsv
+        sweep_name=Cubic_beta_sweep
+        sizes=(2 4 7 8)
+        ;;
+    *) echo "Unknown sampling strategy: $sampling_strategy" >&2; exit 1 ;;
+esac
+plan="${SAMPLE_PLAN:-${script_dir}/Timing/cubic_beta_sweep/${plan_name}}"
+[[ "$plan" == /* ]] || plan="$PWD/$plan"
+[[ -r "$plan" ]] || { echo "Missing sample plan: $plan" >&2; exit 1; }
+total_cases=$(( $(wc -l < "$plan") - 1 ))
 if [[ "${1:-}" == --submit ]]; then
     shift
+    export SAMPLE_PLAN="$plan"
     mkdir -p "${script_dir}/logs"
     cd "${script_dir}"
-    plan="${SAMPLE_PLAN:-${script_dir}/Timing/cubic_beta_sweep/sample_plan.tsv}"
-    [[ -r "$plan" ]] || { echo "Missing sample plan: $plan" >&2; exit 1; }
     # Every size uses 4 GB/core; explicit subsets use the same directive.
     for option in "$@"; do
         if [[ "$option" == --array || "$option" == --array=* || "$option" == -a || "$option" == -a* ]]; then
             exec sbatch "$@" "${script_dir}/slurm_cubic_beta_sweep.sh"
         fi
     done
-    total_cases=$(( $(wc -l < "$plan") - 1 ))
-    for size in 2 4 7 8; do
+    for size in "${sizes[@]}"; do
         case_indices=()
         index=0
         while IFS=$'\t' read -r configuration rest; do
@@ -59,8 +76,12 @@ if [[ "${1:-}" == --submit ]]; then
             done
         done
         array_spec="$(IFS=,; echo "${indices[*]}")"
-        sbatch --array="$array_spec" --mem-per-cpu=4G \
-            --job-name="cluster_keldysh_cubic_N${size}" "$@" \
+        time_limit=18:00:00
+        if [[ "$sampling_strategy" == pcn && "$size" == 7 ]]; then
+            time_limit=30:00:00
+        fi
+        sbatch --array="$array_spec" --time="$time_limit" --mem-per-cpu=4G \
+            --job-name="cluster_keldysh_cubic_${sampling_strategy}_N${size}" "$@" \
             "${script_dir}/slurm_cubic_beta_sweep.sh"
     done
     exit 0
@@ -73,9 +94,6 @@ if [[ "${1:-}" == --dry-run ]]; then
 else
     task_id="${SLURM_ARRAY_TASK_ID:?Use --submit or --dry-run TASK_ID}"
 fi
-plan="${SAMPLE_PLAN:-${script_dir}/Timing/cubic_beta_sweep/sample_plan.tsv}"
-[[ -r "$plan" ]] || { echo "Missing sample plan: $plan. Run benchmark_cubic_sweep.py first." >&2; exit 1; }
-total_cases=$(( $(wc -l < "$plan") - 1 ))
 total_tasks=$(( total_cases * 11 ))
 [[ "$task_id" =~ ^[0-9]+$ ]] && (( task_id < total_tasks )) || {
     echo "Task ID must be an integer from 0 through $(( total_tasks - 1 ))." >&2; exit 1;
@@ -84,11 +102,11 @@ total_tasks=$(( total_cases * 11 ))
 betas=(0.2 0.5 1 1.5 2 2.5 3 3.5 4 4.5 5)
 beta="${betas[task_id / total_cases]}"
 row_index=$(( task_id % total_cases + 2 ))
-IFS=$'\t' read -r config physical_case symmetry field amplitude samples prep_samples prep_limit estimate rest \
-    < <(sed -n "${row_index}p" "$plan")
-rest="${rest%$'\r'}"
-if [[ "$rest" != *$'\t'ready ]] && ! "$dry_run"; then
-    echo "${config}/${physical_case}: sample plan exceeds its time or memory allowance. Recalibrate before submitting this case." >&2
+row="$(sed -n "${row_index}p" "$plan")"
+IFS=$'\t' read -r config physical_case symmetry field amplitude samples prep_samples prep_limit estimate \
+    _ _ _ _ _ _ status burn_in real_limit <<< "${row%$'\r'}"
+if ! "$dry_run" && [[ "$status" != ready ]]; then
+    echo "${config}/${physical_case}: sample plan status is '${status:-missing}'." >&2
     exit 1
 fi
 [[ "$samples" =~ ^[0-9]+$ && "$prep_samples" =~ ^[0-9]+$ && "$prep_limit" =~ ^[0-9]+$ ]] || {
@@ -99,7 +117,7 @@ fi
 }
 sign=AFM
 [[ "$config" != *J=-* ]] || sign=FM
-project="Cubic_beta_sweep/${sign}/${physical_case}"
+project="${sweep_name}/${sign}/${physical_case}"
 ranks="${SLURM_NTASKS:-16}"
 executable="${KELDYSH_EXECUTABLE:-${script_dir}/executable_DOUBLE.out}"
 [[ -x "$executable" ]] || { echo "Missing executable: $executable. Build the solver on the cluster first." >&2; exit 1; }
@@ -107,6 +125,15 @@ executable="${KELDYSH_EXECUTABLE:-${script_dir}/executable_DOUBLE.out}"
 
 # A sample count is PER RANK. Do not divide it by the number of ranks:
 # all 16 ranks sample in parallel and jointly provide 16 times the statistics.
+sampler_args=(--samplingStrategy="$sampling_strategy")
+if [[ "$sampling_strategy" == pcn ]]; then
+    [[ "$burn_in" =~ ^[0-9]+$ && "$real_limit" =~ ^[1-9][0-9]*$ ]] || {
+        echo 'The pCN sample plan must specify burn-in and the real-time iteration limit.' >&2; exit 1;
+    }
+    sampler_args+=(--mhStepSize=0.3 --mhBurnIn="$burn_in")
+else
+    real_limit=10
+fi
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export VECLIB_MAXIMUM_THREADS=1 BLIS_NUM_THREADS=1
 export BLAZE_NUM_THREADS=1
@@ -115,19 +142,16 @@ args=(
     --spinspinmodel=ISO --beta="$beta" --cstype="$symmetry"
     --numImagTimeSteps=50 --numRealTimeSteps=150 --Tmax=10
     --realTimeSubsteps=1 --timeTranslationInvariant=true
-    --samplingStrategy=independent --numSamplesPerSet=1 --numBlocks=32
+    "${sampler_args[@]}" --numSamplesPerSet=1 --numBlocks=32
     --numSamplesPerCore="$samples" --preparationSamplesPerCore="$prep_samples"
-    --iterlimit=10 --preparationIterlimit="$prep_limit" --reliterror=5
+    --iterlimit="$real_limit" --preparationIterlimit="$prep_limit" --reliterror=5
 )
 # Match existing data names: no run suffix or redundant zero-field tag.
 if [[ "$physical_case" != zero ]]; then
     args+=("--${field}=${amplitude}")
 fi
 echo "Task ${task_id}: ${config}, beta=${beta}, ${physical_case}; samples/rank=${samples}, preparation/rank=${prep_samples}"
-echo "Conservative timing estimate for up to ${prep_limit} preparation + 10 real-time iterations: ${estimate} seconds."
-if awk -v seconds="$estimate" 'BEGIN { exit !(seconds > 23040) }'; then
-    echo 'This case uses part of the additional 20% time reserve; its doubled-cost estimate remains within eight hours.'
-fi
+echo "Timing estimate for up to ${prep_limit} preparation + ${real_limit} real-time iterations: ${estimate} seconds."
 if "$dry_run"; then
     printf '%q ' mpirun -n "$ranks" "$executable" "${args[@]}"
     printf '\n'
@@ -139,7 +163,7 @@ mpirun -n "$ranks" "$executable" "${args[@]}"
 status=$?
 set -e
 if (( status == 3 )); then
-    echo 'Saved unconverged output after the 10-iteration real-time limit.'
+    echo "Saved unconverged real-time output (iteration limit ${real_limit} or unstable estimate)."
     status=0
 elif (( status == 2 )); then
     echo 'Preparation failed to converge; real-time stage was not started.' >&2

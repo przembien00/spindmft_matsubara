@@ -97,7 +97,8 @@ HDF5_Storage::HDF5_Storage(int rank,const ParameterSpace& p,const std::string& t
     if(rank!=0) return;
     namespace fs=std::filesystem;
     fs::path folder=p.output_directory();
-    if(termination=="by iteration limit" || termination=="by hand") folder/="NOT_CONVERGED";
+    if(termination=="by iteration limit" || termination=="by hand" || termination==rtd::unstable_real_time_estimate)
+        folder/="NOT_CONVERGED";
     fs::create_directories(folder);
     std::string base=p.create_filename_string()+suffix;
     for(size_t tries=0;tries<100;++tries) {

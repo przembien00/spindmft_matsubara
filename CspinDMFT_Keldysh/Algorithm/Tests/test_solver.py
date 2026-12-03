@@ -165,7 +165,8 @@ with tempfile.TemporaryDirectory(prefix='cluster-native-') as directory:
     again=run(root,'exact')
     assert again.stem==exact.stem+'X'
     assert exact.read_bytes()==original
-    pcn_exact=run(root,'pcn_exact',['--samplingStrategy=pcn','--mhBurnIn=4'])
+    pcn_exact=run(root,'pcn_exact',['--samplingStrategy=pcn','--mhBurnIn=4',
+                                   '--initdcorr=imagtime-plateau'])
     with h5py.File(pcn_exact) as f:
         np.testing.assert_allclose(correlations(f['results']),values,atol=3e-12)
         assert f['runtimedata'].attrs['mh_acceptance_rates'][-1]==1.

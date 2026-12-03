@@ -20,6 +20,67 @@ double norm(const Matrix& a) {
     for(size_t i=0;i<a.rows();++i) for(size_t j=0;j<a.columns();++j) result+=std::norm(a(i,j));
     return std::sqrt(result);
 }
+
+void check_cached_pcn(const Model& model,ParameterSpace p,const Layout& layout) {
+    p.preparation_layout={layout.ni,0,layout.components};
+    p.mh_step_size=.8;
+    const size_t nm=p.preparation_layout.dimension();
+    Matrix factor(layout.dimension(),2,C{});
+    for(size_t tau=0;tau<layout.ni;++tau)
+        factor(layout.flat(Sector::M,tau,2),0)=C(.8,2.4);
+    for(size_t t=0;t<layout.intervals;++t) {
+        factor(layout.flat(Sector::Eta,t,0),0)=C(.2,.1);
+        factor(layout.flat(Sector::Eta,t,1),1)=.3;
+    }
+    Sampler joint(factor*blaze::trans(factor),nm,layout.intervals*layout.components,1e-8);
+    spinDMFT::Functions::JointMatsubaraSampler marginal(joint,nm);
+    std::mt19937 engine(734),reference_engine(734);
+    std::vector<C> mean((p.num_RealTimeSteps+1)*layout.components);
+    mean[2]=.15;
+    const std::vector<C> imaginary_mean(mean.begin(),mean.begin()+layout.components);
+    func::MatsubaraPCNChain chain(model,p,joint,mean,engine);
+    auto active=marginal.draw_latent(reference_engine);
+    const auto weight=[&](const Sampler::LatentVector& state) {
+        return std::abs(func::propagate_matsubara(model,p,p.preparation_layout,
+            marginal.field_from_latent(state),imaginary_mean,nullptr));
+    };
+    auto current_weight=weight(active);
+    std::uniform_real_distribution<double> uniform(0.,1.);
+    size_t rejected=0,complex=0;
+    C previous{};
+    for(size_t i=0;i<128;++i) {
+        const auto innovation=marginal.draw_latent(reference_engine);
+        Sampler::LatentVector proposal=std::sqrt(1.-p.mh_step_size*p.mh_step_size)*active
+            +p.mh_step_size*innovation;
+        const double proposed_weight=weight(proposal);
+        const bool accepted=proposed_weight>0.
+            && (proposed_weight>=current_weight || uniform(reference_engine)<proposed_weight/current_weight);
+        if(accepted) {
+            active=std::move(proposal);
+            current_weight=proposed_weight;
+        }
+        require(chain.step()==accepted,"cache preserves pCN acceptance decisions");
+        near(chain.weight(),current_weight,2e-12,"cache preserves the Matsubara weight");
+        const auto field=joint.field_from_latent(marginal.draw_joint_latent(active,reference_engine));
+        const auto rebuilt=measure<ContourCorrelations>(model,p,layout,field,mean);
+        const auto cached=chain.measure_real_time(layout,mean);
+        near(cached.partition,rebuilt.partition,2e-12,"cached complex partition equals rebuilt path");
+        if(std::abs(cached.partition.imag())>1e-5) ++complex;
+        for(size_t j=0;j<cached.correlations.values.size();++j)
+            near(cached.correlations.values[j],rebuilt.correlations.values[j],2e-12,"cached cluster correlations");
+        for(size_t j=0;j<cached.magnetization.values.size();++j)
+            near(cached.magnetization.values[j],rebuilt.magnetization.values[j],2e-12,"cached cluster magnetization");
+        for(size_t j=0;j<cached.closure.size();++j)
+            near(cached.closure[j],rebuilt.closure[j],2e-12,"cached cluster closure");
+        const auto value=cached.correlations.x(p.num_RealTimeSteps,2,2,0);
+        if(!accepted && i>0) {
+            ++rejected;
+            require(std::abs(value-previous)>1e-10,"real-time observables refresh after rejection");
+        }
+        previous=value;
+    }
+    require(rejected>5 && complex>5,"test exercises complex partitions and pCN rejections");
+}
 }
 namespace {
 template<class Correlations>
@@ -125,6 +186,7 @@ int main() {
         for(size_t i=0;i<layout.dimension();++i) {
             auto n=layout.decode(i); require(layout.flat(n.sector,n.point,n.component)==i,"layout roundtrip");
         }
+        check_cached_pcn(model,p,layout);
         auto exact=func::isolated_correlations(model,p,4);
         auto exactmag=func::isolated_magnetization(model,p,4);
         Field zero(layout.dimension(),C{});
