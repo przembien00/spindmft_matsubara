@@ -11,7 +11,7 @@
 #SBATCH --ntasks=16
 #SBATCH --cpus-per-task=1
 #SBATCH --partition=long
-#SBATCH --mem-per-cpu=4G
+#SBATCH --mem-per-cpu=3G
 #SBATCH --time=30:00:00
 #SBATCH --output=logs/slurm_%x_%A_%a.out
 #SBATCH --error=logs/slurm_%x_%A_%a.err
