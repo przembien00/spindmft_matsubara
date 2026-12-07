@@ -72,7 +72,6 @@ its sample count times its sample rate and its pCN overhead. Add
 `initialization_seconds` once.
 
 The N=7 sample counts leave considerable uncertainty in statistical accuracy.
-The wall times and memory usage for pCN on the cluster remain unverified.
 
 The old independent sample plans and `benchmark_cubic_sweep.py` remain
 available for reproducing the independent runs. The missing-output wrapper
@@ -93,3 +92,62 @@ Task 197 uses beta=5 and plan row 18. An explicit array selection or direct
 N=7 jobs. Slurm options such as `--time=18:00:00` for a smaller-cluster subset
 may be passed after `--submit`. `KELDYSH_EXECUTABLE` optionally selects
 another cluster-built executable.
+
+## Sweep to Tmax=8
+
+```sh
+bash CspinDMFT_Keldysh/slurm_cubic_tmax8.sh --submit
+bash CspinDMFT_Keldysh/slurm_cubic_tmax8.sh --dry-run 66
+```
+
+The launcher submits 108 pCN jobs across two Slurm arrays. Tasks 0–65 cover
+N=7 at all eleven beta values and request 30 hours. Tasks 66–107 cover N=4
+at beta=2,2.5,3,3.5,4,4.5,5 and request 18 hours. Each beta includes both
+coupling signs and all three field cases. Both arrays use 120 real-time
+intervals with step size `1/15` up to Tmax=8. Direct `sbatch` submission
+or an explicit `--array` uses the 30-hour default, with `--time` available
+as an override.
+
+### Seven-spin runs
+
+```sh
+bash CspinDMFT_Keldysh/slurm_cubic_n7_tmax8.sh --submit
+bash CspinDMFT_Keldysh/slurm_cubic_n7_tmax8.sh --dry-run 0
+```
+
+The array contains 66 jobs covering both signs, all three field cases, and
+the eleven beta values. It requests 30 hours per job, with a real-time grid
+of 120 intervals and 121 stored points up to Tmax=8. The step size is
+`8/120 = 10/150 = 1/15`. Preparation uses 50 intervals and eight samples
+per rank. Results go to
+`Data/Cubic_beta_sweep_pcn_Tmax8/{FM,AFM}/{zero,hz0p5,ordering}`.
+
+| Field case | Previous real samples per rank | Tmax=8 real samples per rank | Estimated hours at iteration limits |
+|---|---:|---:|---:|
+| Zero | 88 | 104 | 19.2 |
+| Nonzero | 40 | 48 | 20.1 |
+
+The [Tmax=8 sample plan](Timing/cubic_beta_sweep/sample_plan_pcn_n7_tmax8.tsv)
+uses the original cluster timing budget. In matched one-rank FM pCN probes
+at beta=0.2, the four-sample real-time sampling phase fell from 73.7 to
+62.6 seconds at zero field and from 145.3 to 123.9 seconds at field 0.5.
+These probes used zero burn-in to measure the cost of sampling. The plan
+scales the original real-time sample rates by 0.85, rounds counts to
+multiples of eight for pCN blocking, and retains the original preparation,
+burn-in, and setup allowances. Actual cluster runtime also depends on how
+many self-consistency iterations the run needs.
+
+### Four-spin runs
+
+| Field case | Previous real samples per rank | Tmax=8 real samples per rank | Preparation samples per rank | Estimated hours at iteration limits |
+|---|---:|---:|---:|---:|
+| Zero | 19,840 | 23,616 | 1,984 | 12.0 |
+| Nonzero | 8,064 | 10,080 | 768 | 12.0 |
+
+The [four-spin sample plan](Timing/cubic_beta_sweep/sample_plan_pcn_n4_tmax8.tsv)
+uses matched one-rank pCN timings at beta=5. The 256-sample real-time phase
+fell from 10.84 to 9.02 seconds in the serial zero-field pair. The uniform
+and ordering-field pairs both took about 80% of their original sampling
+time. The plan applies rate multipliers of 0.84 and 0.80, respectively, and
+rounds the sample counts to multiples of 32 for pCN blocking. The estimates
+retain the original preparation, burn-in, and setup allowances.

@@ -47,6 +47,11 @@ plan="${SAMPLE_PLAN:-${script_dir}/Timing/cubic_beta_sweep/${plan_name}}"
 [[ "$plan" == /* ]] || plan="$PWD/$plan"
 [[ -r "$plan" ]] || { echo "Missing sample plan: $plan" >&2; exit 1; }
 total_cases=$(( $(wc -l < "$plan") - 1 ))
+first_task_id="${KELDYSH_FIRST_TASK_ID:-0}"
+betas=(0.2 0.5 1 1.5 2 2.5 3 3.5 4 4.5 5)
+if [[ -n "${KELDYSH_BETAS:-}" ]]; then
+    read -r -a betas <<< "$KELDYSH_BETAS"
+fi
 if [[ "${1:-}" == --submit ]]; then
     shift
     export SAMPLE_PLAN="$plan"
@@ -70,9 +75,9 @@ if [[ "${1:-}" == --submit ]]; then
         done < "$plan"
         (( ${#case_indices[@]} )) || continue
         indices=()
-        for beta_index in {0..10}; do
+        for beta_index in "${!betas[@]}"; do
             for case_index in "${case_indices[@]}"; do
-                indices+=("$(( beta_index * total_cases + case_index ))")
+                indices+=("$(( first_task_id + beta_index * total_cases + case_index ))")
             done
         done
         array_spec="$(IFS=,; echo "${indices[*]}")"
@@ -94,14 +99,14 @@ if [[ "${1:-}" == --dry-run ]]; then
 else
     task_id="${SLURM_ARRAY_TASK_ID:?Use --submit or --dry-run TASK_ID}"
 fi
-total_tasks=$(( total_cases * 11 ))
-[[ "$task_id" =~ ^[0-9]+$ ]] && (( task_id < total_tasks )) || {
-    echo "Task ID must be an integer from 0 through $(( total_tasks - 1 ))." >&2; exit 1;
+last_task_id=$(( first_task_id + total_cases * ${#betas[@]} - 1 ))
+[[ "$task_id" =~ ^[0-9]+$ ]] && (( task_id >= first_task_id && task_id <= last_task_id )) || {
+    echo "Task ID must be an integer from $first_task_id through $last_task_id." >&2; exit 1;
 }
 
-betas=(0.2 0.5 1 1.5 2 2.5 3 3.5 4 4.5 5)
-beta="${betas[task_id / total_cases]}"
-row_index=$(( task_id % total_cases + 2 ))
+plan_index=$(( task_id - first_task_id ))
+beta="${betas[plan_index / total_cases]}"
+row_index=$(( plan_index % total_cases + 2 ))
 row="$(sed -n "${row_index}p" "$plan")"
 IFS=$'\t' read -r config physical_case symmetry field amplitude samples prep_samples prep_limit estimate \
     _ _ _ _ _ _ status burn_in real_limit <<< "${row%$'\r'}"
@@ -117,7 +122,7 @@ fi
 }
 sign=AFM
 [[ "$config" != *J=-* ]] || sign=FM
-project="${sweep_name}/${sign}/${physical_case}"
+project="${KELDYSH_SWEEP_NAME:-$sweep_name}/${sign}/${physical_case}"
 ranks="${SLURM_NTASKS:-16}"
 executable="${KELDYSH_EXECUTABLE:-${script_dir}/executable_DOUBLE.out}"
 [[ -x "$executable" ]] || { echo "Missing executable: $executable. Build the solver on the cluster first." >&2; exit 1; }
@@ -140,7 +145,7 @@ export BLAZE_NUM_THREADS=1
 args=(
     --config="$config" --project=CubicLattice --dstproject="$project"
     --spinspinmodel=ISO --beta="$beta" --cstype="$symmetry"
-    --numImagTimeSteps=50 --numRealTimeSteps=150 --Tmax=10
+    --numImagTimeSteps=50 --numRealTimeSteps="${KELDYSH_REAL_TIME_STEPS:-150}" --Tmax="${KELDYSH_TMAX:-10}"
     --realTimeSubsteps=1 --timeTranslationInvariant=true
     "${sampler_args[@]}" --numSamplesPerSet=1 --numBlocks=32
     --numSamplesPerCore="$samples" --preparationSamplesPerCore="$prep_samples"

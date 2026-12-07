@@ -155,6 +155,9 @@ def main():
                     "FM_B0": "FM", "FM_B0p5": "FM_B"}
     for name, (directory, coupling, field) in CASES.items():
         runs = select_runs(ROOT / "Data/Cubic_beta_sweep" / directory)
+        pcn_runs = select_runs(ROOT / "Data/Cubic_beta_sweep_pcn" / directory)
+        for beta in BETAS:
+            runs[beta].update(pcn_runs[beta])
         qmc_path = ROOT / "Data/QMC" / f"realtime_{coupling}_hz{field}_N32768_all_betas.hdf5"
         components = ("xx", "xy", "zz") if field != "0" else ("xx",)
         single_site = {} if name == "AFM_B0p5" else select_single_site_runs(field)

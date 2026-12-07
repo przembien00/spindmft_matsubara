@@ -1,0 +1,7 @@
+config	case	symmetry	field	amplitude	samples_per_core	preparation_samples_per_core	preparation_iterlimit	estimated_seconds	real_sample_seconds	preparation_sample_seconds	real_pcn_overhead_seconds	preparation_pcn_overhead_seconds	initialization_seconds	timing_source	status	mh_burn_in	real_time_iterlimit
+Cubic_3D_N=4_NN_J=-0.40825	zero	A	unifield	0	23616	1984	20	43160.2	0.1764911	0.031052	12.929	2.929	60	cluster_hdf5_r90_41prep_41real+pCN_local_Tmax8_over_10_0.84	ready	100	10
+Cubic_3D_N=4_NN_J=-0.40825	hz0p5	C	unifield	0.5	10080	768	20	43113.3	0.4147802	0.0353788	63.333	3.333	60	cluster_hdf5_r90_42prep_39real+pCN_local_Tmax8_over_10_0.80	ready	100	10
+Cubic_3D_N=4_NN_J=-0.40825	ordering	C	unifield	0.005	10080	768	20	43113.3	0.4147802	0.0353788	63.333	3.333	60	cluster_hdf5_r90_42prep_39real+pCN_local_Tmax8_over_10_0.80	ready	100	10
+Cubic_3D_N=4_NN_J=0.40825	zero	A	unifield	0	23616	1984	20	43160.2	0.1764911	0.031052	12.929	2.929	60	cluster_hdf5_r90_41prep_41real+pCN_local_Tmax8_over_10_0.84	ready	100	10
+Cubic_3D_N=4_NN_J=0.40825	hz0p5	C	unifield	0.5	10080	768	20	43113.3	0.4147802	0.0353788	63.333	3.333	60	cluster_hdf5_r90_42prep_39real+pCN_local_Tmax8_over_10_0.80	ready	100	10
+Cubic_3D_N=4_NN_J=0.40825	ordering	C	stagfield	0.005	10080	768	20	43113.3	0.4147802	0.0353788	63.333	3.333	60	cluster_hdf5_r90_42prep_39real+pCN_local_Tmax8_over_10_0.80	ready	100	10
