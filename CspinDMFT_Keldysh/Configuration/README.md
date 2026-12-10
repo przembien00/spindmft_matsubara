@@ -20,7 +20,41 @@ To generate the normalized files from the originals, run
 `python3 Configuration/make_normalized_cubic.py`. This requires NumPy and h5py
 and refuses to overwrite existing target files.
 
-## Correlation weight convention
+## AFM local correlations
+
+The bundled cubic and square AFM configurations store one local correlation
+per sublattice. Nearest-neighbor bath contributions from a shared external
+site use the local representative on that external site's sublattice. In
+the cubic dimer, bath 1 uses correlation `2-2` and bath 2 uses `1-1`,
+both with weight `5 J^2`. The cubic seven-site star has no external neighbors
+at the center. All local bath contributions to the arms come from the center's
+sublattice.
+
+Run `python3 Configuration/split_afm_local_weights.py` from the solver
+directory to apply this local split to the bundled nearest-neighbor files.
+The migration preserves off-site weights and site-pair labels. An older
+preparation checkpoint with only the first local representative seeds the
+added one from the isolated cluster Hamiltonian.
+
+## Ordered AFM pairs
+
+The bundled AFM dimers, plaquettes, square nine-site cluster, and cubic
+eight-site cluster use ordered off-site weights. Each external pair keeps
+its sublattice at each endpoint. The mapping first tries the same
+displacement and then a lattice rotation or reflection with the same ordered
+sublattices. The sum retains the same external displacements as before.
+Configurations store both orientations, each with its own weight. The
+reader checks `W[i,j,k,l] == W[j,i,l,k]`. The cubic seven-site star keeps
+the previous off-site mapping.
+
+Run `python3 Configuration/order_afm_pair_weights.py` from the solver
+directory to regenerate these weights after splitting the local weights.
+The ordered files use `correlation_weight_convention_version=3`. On import,
+an older checkpoint can seed a missing ordered pair from its saved reverse
+by reflecting imaginary time, transposing the spin labels and conjugating.
+New pairs with neither orientation saved use the isolated cluster.
+
+## Legacy correlation weight convention
 
 Correlation weights are stored per source-pair orientation. For an off-diagonal
 representative whose reverse is absent from `correlation_categories`, the solver

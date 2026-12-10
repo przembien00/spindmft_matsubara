@@ -122,6 +122,7 @@ void check_sample_accumulation(size_t times,char symmetry,bool pcn,const std::ve
 }
 void check_initial_import(const Model& model,ParameterSpace p) {
     using namespace CspinDMFT::HDF5_Utilities;
+    const double source_beta=p.beta;
     const auto path=std::filesystem::temp_directory_path()/("cluster-initial-import-"
         +std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".hdf5");
     const auto attribute=[](hid_t group,const char* name,double value) {
@@ -134,12 +135,12 @@ void check_initial_import(const Model& model,ParameterSpace p) {
         Handle data(H5Dcreate2(group,name.c_str(),H5T_NATIVE_DOUBLE,space,H5P_DEFAULT,H5P_DEFAULT,H5P_DEFAULT),H5Dclose);
         check(H5Dwrite(data,H5T_NATIVE_DOUBLE,H5S_ALL,H5S_ALL,H5P_DEFAULT,values.data()));
     };
-    const auto corr=[](size_t i,size_t j,size_t d,size_t k) { return C(.31+.01*i+.02*j+.001*d+.0001*k,-.07-.003*d); };
+    const auto corr=[](size_t i,size_t j,size_t d,size_t k) { return C(.31+.01*i+.02*j+.001*d+.0001*k,-.07-.003*d-.0002*k); };
     const auto moment=[](size_t a) { return C(.11+.01*a,-.021-.002*a); };
     {
         Handle file(H5Fcreate(path.c_str(),H5F_ACC_EXCL,H5P_DEFAULT,H5P_DEFAULT),H5Fclose);
         Handle parameters(H5Gcreate2(file,"parameters",H5P_DEFAULT,H5P_DEFAULT,H5P_DEFAULT),H5Gclose);
-        attribute(parameters,"num_Spins",double(model.sites)); attribute(parameters,"beta",p.beta);
+        attribute(parameters,"num_Spins",double(model.sites)); attribute(parameters,"beta",source_beta);
         attribute(parameters,"num_ImagTimePoints",double(p.num_TimeSteps+1));
         Handle space(H5Screate(H5S_SCALAR),H5Sclose);
         Handle symmetry(H5Acreate2(parameters,"correlation_symmetry_type",H5T_NATIVE_CHAR,space,H5P_DEFAULT,H5P_DEFAULT),H5Aclose);
@@ -158,14 +159,15 @@ void check_initial_import(const Model& model,ParameterSpace p) {
         dataset(prep,"Re_magnetization",{1,model.sites,3},r); dataset(prep,"Im_magnetization",{1,model.sites,3},v);
     }
     p.init_corr_mode="import"; p.initial_correlations_src_file=path.string();
-    for(char symmetry:std::string("DB")) {
+    for(double beta:{source_beta,.5*source_beta,2.*source_beta}) for(char symmetry:std::string("DB")) {
+        p.beta=beta;
         p.correlation_symmetry_type=symmetry;
         const auto correlations=func::generate_initial_correlations(model,p);
         const auto magnetization=func::generate_initial_magnetization(model,p);
         for(size_t i=0;i<model.sites;++i) {
             for(size_t a:magnetization.directions) near(magnetization.m(3*i+a),moment(3*i+a),1e-14,"generator imports complex magnetization");
             for(auto ij:correlations.categories) if(ij[0]==i) for(auto ab:correlations.directions) for(size_t k=0;k<=p.num_TimeSteps;++k)
-                near(correlations.x(3*i+ab[0],3*ij[1]+ab[1],k),corr(i,ij[1],3*ab[0]+ab[1],k),1e-14,"generator imports correlations");
+                require(correlations.x(3*i+ab[0],3*ij[1]+ab[1],k)==corr(i,ij[1],3*ab[0]+ab[1],k),"generator copies correlations at matching tau/beta");
         }
     }
     std::filesystem::remove(path);
@@ -176,6 +178,21 @@ int main() {
         ParameterSpace p; p.init_nondiag_corr="isolated"; p.init_diag_corr="isolated"; p.num_TimeSteps=4; p.num_RealTimeSteps=3; p.real_time_substeps=2; p.chemical_shift=".4,.4"; p.beta=1.7;
         Model model; model.sites=2; model.spins={.5,1.}; model.J={0,.7,.7,0};
         model.expectation_weights.resize(4); model.correlation_weights.resize(16); model.initialize(p);
+        for(char symmetry:std::string("CD")) {
+            auto seeded_parameters=p;
+            seeded_parameters.correlation_symmetry_type=symmetry;
+            seeded_parameters.initial_moment_axis=symmetry=='D'?'x':'z';
+            seeded_parameters.initial_staggered_moment=.005;
+            seeded_parameters.initial_sublattice_signs={1,-1};
+            const auto baseline=func::isolated_magnetization(model,seeded_parameters,1);
+            const auto seeded=func::generate_initial_magnetization(model,seeded_parameters);
+            const size_t axis=symmetry=='D'?0:2;
+            near(seeded.m(axis)-baseline.m(0,axis),.005,1e-14,"positive sublattice moment seed");
+            near(seeded.m(3+axis)-baseline.m(0,3+axis),-.005,1e-14,"negative sublattice moment seed");
+            seeded_parameters.initial_staggered_moment=0.;
+            const auto unseeded=func::generate_initial_magnetization(model,seeded_parameters);
+            near(unseeded.m(axis),baseline.m(0,axis),1e-14,"zero seed retains thermal initial moment");
+        }
         require(model.identity.rows()==6,"mixed spin Hilbert dimension");
         Matrix comm=model.operators[0]*model.operators[1]-model.operators[1]*model.operators[0];
         require(norm(Matrix(comm-C(0,1)*model.operators[2]))<1e-12,"spin algebra");
@@ -353,6 +370,16 @@ int main() {
         const auto diagonal_bath=bath_primitive(ordered_weights,x,xmag);
         near(diagonal_bath.x(0,0,1,2)-ordered_bath.x(0,0,1,2),
             -1.5*(x.x(0,0,1,2)-xmag.m(0,0)*xmag.m(0,1)),1e-14,"diagonal source pair counted once");
+        Model opposite_bath=weights;
+        opposite_bath.correlation_weights.assign(16,0.);
+        opposite_bath.correlation_weights[6]=4.; // W[0,1,1,0]
+        opposite_bath.correlation_weights[9]=4.; // W[1,0,0,1]
+        ContourCorrelations opposite_sources(4,2,5,'D',{{0,1},{1,0}});
+        opposite_sources.set(0,0,4,2,2.);
+        opposite_sources.set(0,3,1,2,-3.);
+        const auto opposite_result=bath_primitive(opposite_bath,opposite_sources,TimeMagnetization(4,2,'D'));
+        near(opposite_result.x(0,0,4,2),6.,1e-14,"ordered AB bath uses the BA source");
+        near(opposite_result.x(0,3,1,2),-4.,1e-14,"ordered BA bath uses the AB source");
         const auto prepared=func::generate_initial_correlations(model,p);
         const auto prepared_moments=func::generate_initial_magnetization(model,p);
         func::freeze_origin(exact,exactmag,prepared,prepared_moments);

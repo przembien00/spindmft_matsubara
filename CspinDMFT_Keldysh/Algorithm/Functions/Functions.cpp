@@ -100,8 +100,13 @@ ClusterMagnetization isolated_magnetization_impl(const Model& model,const Parame
     return result;
 }
 ClusterMagnetization generate_initial_magnetization(const Model& model,const ParameterSpace& p) {
-    if(p.init_corr_mode=="import") return import_initial_magnetization(model,p);
-    return isolated_magnetization_impl(model,p);
+    auto result=p.init_corr_mode=="import"?import_initial_magnetization(model,p):isolated_magnetization_impl(model,p);
+    if(p.initial_staggered_moment!=0.) {
+        const size_t axis=std::string("xyz").find(p.initial_moment_axis);
+        for(size_t i=0;i<model.sites;++i)
+            result.set(3*i+axis,result.m(3*i+axis)+p.initial_sublattice_signs.at(i)*p.initial_staggered_moment);
+    }
+    return result;
 }
 ContourCorrelations isolated_correlations(const Model& model,const ParameterSpace& p,size_t nt) {
     return isolated_correlations_impl<ContourCorrelations>(model,p,nt);

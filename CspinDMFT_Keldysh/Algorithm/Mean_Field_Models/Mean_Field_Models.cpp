@@ -148,12 +148,18 @@ Model read_model(const ParameterSpace& p) {
     m.J=read(f,"spin-spin couplings",{m.sites,m.sites});
     m.expectation_weights=read(f,"expectation weights",{m.sites,m.sites});
     m.correlation_weights=read(f,"correlation weights",{m.sites,m.sites,m.sites,m.sites});
+    if(H5Aexists(f,"correlation_weight_convention_version")>0)
+        m.ordered_correlation_weights=read(f,"correlation_weight_convention_version",{},true)[0]==3.;
     for(size_t i=0;i<m.sites;++i) for(size_t j=0;j<m.sites;++j) {
         if(std::abs(m.J[i*m.sites+j]-m.J[j*m.sites+i])>1e-12) throw std::invalid_argument("nonsymmetric spin-spin couplings");
         if(i==j && std::abs(m.J[i*m.sites+i])>1e-12) throw std::invalid_argument("spin-spin coupling diagonal must be zero");
-        for(size_t k=0;k<m.sites;++k) for(size_t l=0;l<m.sites;++l)
-            if(std::abs(m.weight(i,j,k,l)-m.weight(j,i,k,l))>1e-12)
-                throw std::invalid_argument("correlation weights must be symmetric in field sites");
+        for(size_t k=0;k<m.sites;++k) for(size_t l=0;l<m.sites;++l) {
+            const double mirror=m.ordered_correlation_weights?m.weight(j,i,l,k):m.weight(j,i,k,l);
+            if(std::abs(m.weight(i,j,k,l)-mirror)>1e-12)
+                throw std::invalid_argument(m.ordered_correlation_weights
+                    ?"ordered weights must be invariant under reversal of both pairs"
+                    :"correlation weights must be symmetric in field sites");
+        }
     }
     // Read the representative pairs used for measurement and feedback.
     if(H5Lexists(f,"correlation_categories",H5P_DEFAULT)>0) {
@@ -177,11 +183,24 @@ Model read_model(const ParameterSpace& p) {
         if(included[index]) throw std::invalid_argument("duplicate correlation category");
         included[index]=true;
     }
+    if(m.ordered_correlation_weights) for(auto ij:m.correlation_categories)
+        if(!included[ij[1]*m.sites+ij[0]])
+            throw std::invalid_argument("ordered weights require both source-pair orientations");
+    if(H5Aexists(f,"local_b_representative")>0) {
+        const double site=read(f,"local_b_representative",{},true)[0];
+        if(site<1 || site>=m.sites || site!=std::floor(site))
+            throw std::invalid_argument("invalid local B-sublattice representative");
+        const auto b=static_cast<size_t>(site);
+        if(!included[0] || !included[b*m.sites+b])
+            throw std::invalid_argument("missing local sublattice correlation category");
+        m.local_b_representative=b;
+    }
     // The configuration folds equivalent source pairs into these representatives.
     for(size_t i=0;i<m.sites;++i) for(size_t j=0;j<m.sites;++j)
         for(size_t k=0;k<m.sites;++k) for(size_t l=0;l<m.sites;++l)
             if(!included[k*m.sites+l] && m.weight(i,j,k,l)!=0.
-                && !(included[l*m.sites+k] && std::abs(m.weight(i,j,k,l)-m.weight(i,j,l,k))<=1e-12))
+                && (m.ordered_correlation_weights ||
+                    !(included[l*m.sites+k] && std::abs(m.weight(i,j,k,l)-m.weight(i,j,l,k))<=1e-12)))
                 throw std::invalid_argument("correlation weights reference an unlisted correlation category");
     m.initialize(p);
     return m;

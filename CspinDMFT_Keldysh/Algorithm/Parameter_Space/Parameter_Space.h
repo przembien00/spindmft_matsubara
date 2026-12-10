@@ -48,8 +48,10 @@ public:
     bool check_gaussian_reconstruction=false;
     double covariance_tolerance=1e-10,takagi_tolerance=1e-8,minimum_phase_magnitude=1e-6;
     std::string init_corr_mode="generate",initial_correlations_src_file,init_diag_corr="imagtime-plateau",init_nondiag_corr="zero";
-    bool extrapolate_initial_spin_correlations=false;
     double correlation_periods=1.;
+    double initial_staggered_moment=0.;
+    char initial_moment_axis='z';
+    std::vector<int> initial_sublattice_signs;
     std::string information_text,project_name,dst_project_name,filename_extension;
     size_t num_PrintDigits=4;
     int Run_ID=0;

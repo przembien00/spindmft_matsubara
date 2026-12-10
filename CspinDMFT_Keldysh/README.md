@@ -396,14 +396,14 @@ initial guesses on the imaginary-time interval `[0,beta]`: the period is
 `initndcorr=sin`. Other initializers and imported data do not use it.
 
 `--loadinit --initcorrfile=Data/.../file.hdf5` imports the saved preparation,
-including the configured representative site pairs and magnetizations. Both initialization
-generators handle import mode directly, so `main` initializes each observable
-through the same function for generated and imported data. `--extrapolate` permits
-linear interpolation onto a different imaginary grid within the saved beta
-interval. It seeds a new preparation run; it does not skip thermal
-self-consistency or resume a Markov chain. With no path, the auto-generated
-destination filename is used. `--initmode=import --impcorrfile=...` is the
-cluster spelling of the same operation.
+including the configured representative site pairs and magnetizations. Set
+`--numImagTimeSteps` to the saved step count. The target beta can be higher or
+lower than the saved beta. Each saved correlation value is copied to the same
+index, which represents the same `tau/beta` on both grids. The legacy
+`--extrapolate` flag is still accepted and has no effect. The imported data
+seed a new preparation run. With no path, the auto-generated destination
+filename is used. `--initmode=import --impcorrfile=...` is the cluster spelling
+of the same operation.
 
 Generated initial correlations use the shared Physics functions. Diagonal guesses
 default to `imagtime-plateau`. Other options include `imagtime`, `const`,

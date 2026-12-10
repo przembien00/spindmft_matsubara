@@ -1,0 +1,94 @@
+[Przemeks-MacBook-Pro][[4808,0],0][btl_tcp_component.c:1021:mca_btl_tcp_component_create_listen] bind() failed: Operation not permitted (1)
+[1;32mID of this Run: 614[0m
+The following correlations enter the self consistency (numbering starts at 1): 1-1,1-2,1-3,1-4,2-3,2-2,2-1,2-4,3-1,3-2,3-4,4-1,4-2,4-3
+I don't perform self-consistent iterations in this simulation!
+init_diag_corr                     : imagtime-plateau
+init_nondiag_corr                  : zero
+mf_model                           : CorrelationReplica
+config_file                        : Cubic_3D_N=4_NN_J=0.40825
+num_Spins                          : 4
+num_HilbertSpaceDimension          : 16
+uncoupled_spins                    : false
+spin_list                          : 1/2,1/2,1/2,1/2
+J                                  : 4x4-Matrix
+(            0       0.4082       0.4082            0 )
+(       0.4082            0            0       0.4082 )
+(       0.4082            0            0       0.4082 )
+(            0       0.4082       0.4082            0 )
+spinspin_cmodel info               : spinmodel=ISO
+spinmf_cmodel info                 : spinmodel=ISO
+chemical_shift info                : 0,0,0,0
+rescale_meanfield                  : 1
+rescale_spinspin                   : 1
+beta                               : 5
+noise_string                       : noise=none
+bath                               : selfconsistent
+extra_interaction_string           : none
+correlation_symmetry_type          : C
+time_translation_invariant         : true
+num_ImagTimeSteps                  : 50
+delta_imag_t                       : 0.1
+num_RealTimeSteps                  : 120
+real_time_substeps                 : 1
+delta_real_propagation_t           : 0.066667
+Tmax                               : 8
+delta_real_t                       : 0.0667
+num_Cores                          : 1
+num_Samples                        : 8
+num_SamplesPerCore                 : 8
+num_PreparationSamples             : 8
+num_PreparationSamplesPerCore      : 8
+sampling_strategy                  : pcn
+staged_field_sampling              : full-contour Takagi
+check_gaussian_reconstruction      : false
+pcn_target                         : p0(a)|Z_M(L_M U a)|; fresh joint null-space draws
+mh_step_size                       : 0.3
+mh_burn_in                         : 4
+iteration_error_mode               : relative
+iteration_error_sigma_threshold    : 5
+Preparation_Iteration_Limit        : 20
+Iteration_Limit                    : 20
+information_text                   : 
+[1;33minitialization done (0)[0m : it took me 0.00116887 seconds
+
+--- Matsubara iteration 1 ---
+[1;33mMatsubara field distribution done (0)[0m : it took me 0.00840429 seconds
+[1;33mestimated duration of pCN simulation[0m : 0.090288 seconds
+[======                                            ] 12%[============                                      ] 25%[==================                                ] 37%[=========================                         ] 50%[===============================                   ] 62%[=====================================             ] 75%[===========================================       ] 87%[==================================================] 100%
+[1;33mMatsubara sampling done (0)[0m : it took me 0.10991 seconds
+[1;33mMPI communication done (0)[0m : it took me 0.000409084 seconds
+Iteration step finished:
+raw Matsubara absolute residual     : 0.3543
+largest standardized residual       : 70.7545
+absolute Matsubara threshold        : 0.2552
+sampled-Z phase magnitude           : 0.9999
+complex-weight N_eff                : 7.9984
+largest Gaussian factor block       : 204
+closed-contour trace residual       : 0.0000
+MH acceptance rate                  : 1.0000
+zero-modulus rejection rate         : 0.0000
+[1;33miteration-step finalization done (0)[0m : it took me 9.0916e-05 seconds
+[1;33mMatsubara self consistency done (0)[0m : it took me 0.118818 seconds
+
+Matsubara preparation frozen. Starting joint-Takagi Matsubara pCN mixed/real-time iteration.
+
+--- Mixed/real-time iteration 1 ---
+[1;33mjoint field distribution done (0)[0m : it took me 8.7899 seconds
+[1;33mestimated duration of pCN simulation[0m : 1.03118 seconds
+[======                                            ] 12%[============                                      ] 25%[==================                                ] 37%[=========================                         ] 50%[===============================                   ] 62%[=====================================             ] 75%[===========================================       ] 87%[==================================================] 100%
+[1;33mmixed real-time sampling done (0)[0m : it took me 2.63696 seconds
+[1;33mMPI communication done (0)[0m : it took me 0.0570783 seconds
+Iteration step finished:
+raw complex fixed-point residual    : 0.9566
+largest standardized residual       : 619.8806
+standardized residual threshold     : 5.0000
+sampled-Z phase magnitude           : 0.9980
+complex-weight N_eff                : 7.9674
+largest Gaussian factor block       : 2328
+closed-contour trace residual       : 3.2334
+MH acceptance rate                  : 0.7500
+zero-modulus rejection rate         : 0.0000
+[1;33miteration-step finalization done (0)[0m : it took me 0.00723379 seconds
+[1;33mreal-time self consistency done (0)[0m : it took me 11.4912 seconds
+[1;33mstoring done (0)[0m        : it took me 0.0110905 seconds
+[1;36meverything done (0)[0m     : in total it took me 11.6258 seconds

@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <Complex_Gaussian/Complex_Gaussian.h>
 #include "../Contour/Contour_Types.h"
 #include "../Parameter_Space/Parameter_Space.h"
@@ -8,6 +9,8 @@ struct Model {
     std::vector<double> spins,J,expectation_weights,correlation_weights;
     std::vector<Matrix> operators;
     std::vector<IndexPair> correlation_categories;
+    std::optional<size_t> local_b_representative;
+    bool ordered_correlation_weights=false;
     Matrix hamiltonian,identity;
     Physics::FieldMatrix coupling{ {1.,0.,0.},{0.,1.,0.},{0.,0.,1.} };
     void initialize(const ParameterSpace&);

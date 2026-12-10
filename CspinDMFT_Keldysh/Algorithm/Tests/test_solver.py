@@ -300,6 +300,35 @@ with tempfile.TemporaryDirectory(prefix='cluster-native-') as directory:
             np.testing.assert_array_equal(f['parameters/correlation_categories, stored according to the hierarchy n, i-j'][:],[[0,1],[0,0]])
             assert np.all(np.isfinite(correlations(f['results'])))
         run(root,'sparse_import_'+strategy,['--config=representatives','--loadinit','--initcorrfile='+str(sparse),'--absiterror=1'])
+    split_local=conf.with_name('split_local.hdf5')
+    config(split_local)
+    with h5py.File(split_local,'r+') as f:
+        f.attrs['local_b_representative']=1
+    split_import=run(root,'split_local_import',['--config=split_local','--loadinit',
+        '--initcorrfile='+str(sparse),'--stagfield=.4'])
+    with h5py.File(split_import) as f:
+        xy_a=f['preparation/Im_correlation/1-1'][1,0]
+        xy_b=f['preparation/Im_correlation/2-2'][1,0]
+        assert abs(xy_a)>.01
+        np.testing.assert_allclose(xy_a,-xy_b,atol=1e-12)
+    ordered=conf.with_name('ordered.hdf5')
+    with h5py.File(split_local) as source,h5py.File(ordered,'w') as target:
+        target.attrs.update(source.attrs)
+        target.attrs['correlation_weight_convention_version']=3
+        for key in ['spin-spin couplings','expectation weights']:
+            target[key]=source[key][:]
+        weights=np.zeros((2,2,2,2))
+        weights[0,1,1,0]=weights[1,0,0,1]=.005
+        target['correlation weights']=weights
+        target['correlation_categories']=np.array([[0,0],[0,1],[1,1],[1,0]],dtype=np.uint32)
+    ordered_run=run(root,'ordered_import',['--config=ordered','--loadinit',
+        '--initcorrfile='+str(sparse),'--stagfield=.4','--absiterror=1'])
+    with h5py.File(ordered_run) as f:
+        assert f['parameters'].attrs['correlation_weight_convention_version']==3
+        assert set(f['results/Re_correlation'])=={'1-1','1-2','2-1','2-2'}
+    with h5py.File(ordered,'r+') as f:
+        f['correlation weights'][0,1,1,0]=.01
+    run(root,'bad_ordered_reversal',['--config=ordered'],code=1)
     with h5py.File(reduced_config,'r+') as f:
         weights=f['correlation weights'][:]
         weights[:,:,1,0]=weights[:,:,0,1]
@@ -327,8 +356,10 @@ with tempfile.TemporaryDirectory(prefix='cluster-native-') as directory:
         assert np.all(np.isfinite(correlations(f['results'])))
     run(root,'removed_adaptive',['--adaptive'],code=1)
     run(root,'removed_staterrtolerance',['--staterrtolerance=.1'],code=1)
-    refined=run(root,'refined',['--loadinit','--initcorrfile='+str(exact),'--extrapolate','--numImagTimeSteps=8','--noselfcons'])
-    with h5py.File(refined) as f: assert f['preparation/Re_correlation/1-1'].shape==(9,9)
+    import_options=['--loadinit','--initcorrfile='+str(exact),'--beta=2.4','--noselfcons']
+    run(root,'warmer_source',import_options)
+    run(root,'legacy_extrapolate',import_options+['--extrapolate'])
+    run(root,'mismatched_import_steps',import_options+['--extrapolate','--numImagTimeSteps=8'],code=1)
     (root/'terminate_987').touch()
     manual=run(root,'manual',['--runID=987','--absiterror=1e-15'],code=2)
     with h5py.File(manual) as f: assert text(f['preparation'].attrs['termination'])=='by hand'

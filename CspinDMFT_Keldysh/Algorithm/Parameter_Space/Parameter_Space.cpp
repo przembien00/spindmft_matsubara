@@ -93,10 +93,12 @@ ParameterSpace::ParameterSpace(int argc,char* const argv[],int world_size,int ra
       ("initdcorr",po::value(&init_diag_corr)->default_value(init_diag_corr),"imagtime, imagtime-plateau, const, exponential, Gaussian, cos, isolated or zero")
       ("initndcorr",po::value(&init_nondiag_corr)->default_value(init_nondiag_corr),"zero, sin or isolated")
       ("corrperiods",po::value(&correlation_periods)->default_value(correlation_periods),"number of initial cosine/sine periods on [0,beta]")
+      ("initialStaggeredMoment",po::value(&initial_staggered_moment)->default_value(0.),"initial staggered moment amplitude; no applied field")
+      ("initialMomentAxis",po::value(&initial_moment_axis)->default_value('z'),"initial staggered moment direction x, y or z")
       ("loadinit","import initial preparation correlations")
       ("initcorrfile",po::value(&initial_correlations_src_file),"initial correlation file; [auto] uses the generated destination name")
       ("impcorrfile",po::value<std::string>(),"CspinDMFT alias for initcorrfile")
-      ("extrapolate","interpolate imported imaginary correlations to this beta grid");
+      ("extrapolate","legacy flag; imports always require matching imaginary-time step counts");
     storing.add_options()
       ("project",po::value(&project_name)->default_value(""),"configuration source and default data project")
       ("dstproject",po::value(&dst_project_name),"destination project; defaults to project")
@@ -153,7 +155,6 @@ ParameterSpace::ParameterSpace(int argc,char* const argv[],int world_size,int ra
     if(vm.count("loadinit")) init_corr_mode="import";
     if(init_diag_corr=="constant") init_diag_corr="const";
     if(init_diag_corr=="gaussian") init_diag_corr="Gaussian";
-    extrapolate_initial_spin_correlations=vm.count("extrapolate");
     if(seed=="random") {
         if(rank==0) { std::random_device rd; generated_seed=(static_cast<unsigned long long>(rd())<<32)^rd(); }
     } else {
@@ -175,9 +176,9 @@ ParameterSpace::ParameterSpace(int argc,char* const argv[],int world_size,int ra
         if(sites<1 || sites>12 || sites!=std::round(sites))
             throw std::invalid_argument("num_Spins must be an integer in [1,12]");
         num_Spins=static_cast<size_t>(sites);
-        if(uniform_field || staggered_field) {
+        if(uniform_field || staggered_field || initial_staggered_moment!=0.) {
             std::vector<int> color(num_Spins,0);
-            if(staggered_field) {
+            if(staggered_field || initial_staggered_moment!=0.) {
                 const auto couplings=read(configuration,"spin-spin couplings",{num_Spins,num_Spins});
                 std::fill(color.begin(),color.end(),-1);
                 std::queue<size_t> pending;
@@ -186,20 +187,22 @@ ParameterSpace::ParameterSpace(int argc,char* const argv[],int world_size,int ra
                     const size_t i=pending.front(); pending.pop();
                     for(size_t j=0;j<num_Spins;++j) if(std::abs(couplings[i*num_Spins+j])>1e-12) {
                         if(color[j]<0) { color[j]=1-color[i]; pending.push(j); }
-                        else if(color[j]==color[i]) throw std::invalid_argument("stagfield requires a bipartite coupling graph");
+                        else if(color[j]==color[i]) throw std::invalid_argument("staggered fields and moment seeds require a bipartite coupling graph");
                     }
                 }
                 for(int sublattice:color) if(sublattice<0)
-                    throw std::invalid_argument("stagfield requires a connected coupling graph");
+                    throw std::invalid_argument("staggered fields and moment seeds require a connected coupling graph");
             }
-            const double h=uniform_field?*uniform_field:*staggered_field;
+            initial_sublattice_signs.resize(num_Spins);
+            for(size_t i=0;i<num_Spins;++i) initial_sublattice_signs[i]=color[i]==0?1:-1;
+            const double h=uniform_field?*uniform_field:staggered_field.value_or(0.);
             std::ostringstream fields;
             fields<<std::setprecision(std::numeric_limits<double>::max_digits10);
             for(size_t i=0;i<num_Spins;++i) {
                 if(i) fields<<',';
-                fields<<(color[i]==0?h:-h);
+                fields<<(uniform_field || color[i]==0?h:-h);
             }
-            chemical_shift=fields.str();
+            if(uniform_field || staggered_field) chemical_shift=fields.str();
         }
     }
     preparation_layout={num_TimeSteps+1,0,3*num_Spins};
@@ -225,6 +228,13 @@ void ParameterSpace::validate() const {
        || covariance_tolerance<0 || !(takagi_tolerance>0) || minimum_phase_magnitude<0 || minimum_phase_magnitude>1)
         throw std::invalid_argument("invalid convergence or diagnostic tolerance");
     if(!time_translation_invariant || real_time_evolution!="staggered-strang") throw std::invalid_argument("this cluster solver supports equilibrium staggered-strang only");
+    if(!std::isfinite(initial_staggered_moment) || std::abs(initial_staggered_moment)>.5)
+        throw std::invalid_argument("initialStaggeredMoment must be finite and at most 0.5 in magnitude");
+    if(std::string("xyz").find(initial_moment_axis)==std::string::npos)
+        throw std::invalid_argument("initialMomentAxis must be x, y or z");
+    if(initial_staggered_moment!=0. && (correlation_symmetry_type=='A' ||
+       (correlation_symmetry_type!='D' && initial_moment_axis!='z')))
+        throw std::invalid_argument("initial moment axis is not retained by the chosen symmetry");
     if(std::string("ABCD").find(correlation_symmetry_type)==std::string::npos) throw std::invalid_argument("cstype must be A, B, C or D");
     if(!one_of(extra_interaction,{"none","quadrupolar"}) || !one_of(bath,{"selfconsistent","harmonic"}) || !(bath_frequency>0) || bath_coupling<0
        || !std::isfinite(bath_frequency+bath_coupling) || std::string("xyz").find(bath_component)==std::string::npos)

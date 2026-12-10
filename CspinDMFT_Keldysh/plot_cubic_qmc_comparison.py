@@ -1,5 +1,6 @@
 """Compare cubic-lattice real-time correlations and stored uncertainties."""
 
+from argparse import ArgumentParser
 from pathlib import Path
 
 import h5py
@@ -8,7 +9,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent
 BETAS = (0.2, 1.5, 2.5)
-TMAX = 10
+TMAX = 8
 CASES = {
     "AFM_B0": ("AFM/zero", "Jplus", "0"),
     "AFM_B0p5": ("AFM/hz0p5", "Jplus", "0.5"),
@@ -17,12 +18,12 @@ CASES = {
 }
 # Representatives from Cubic3D_NSpin.py, indexed as in the Keldysh output.
 PAIRS = {
-    "onsite": {2: "1-1", 4: "1-1", 7: "1-1"},
-    "NN": {2: "1-2", 4: "1-2", 7: "1-2"},
-    "NNN": {4: "1-4", 7: "2-4"},
+    "onsite": {2: "1-1", 4: "1-1"},
+    "NN": {2: "1-2", 4: "1-2"},
+    "NNN": {4: "1-4"},
 }
 QMC_PAIRS = {"onsite": "0-0", "NN": "1-0", "NNN": "33-0"}
-COLORS = {2: "#004dff", 4: "#ff7800", 7: "#00a824"}
+COLORS = {2: "#004dff", 4: "#ff7800"}
 PARTS = ("Re", "Im")
 
 
@@ -41,14 +42,14 @@ def select_runs(directory):
     return runs
 
 
-def select_single_site_runs(field):
+def select_single_site_runs(field, coupling):
     runs = {beta: {} for beta in BETAS}
     for path in sorted((ROOT / "Data/Single-site").glob("*.hdf5")):
         with h5py.File(path, "r") as source:
             params = source["parameters"].attrs
             beta = float(params["beta"])
             jl = float(params["JL"])
-            matches_coupling = jl == 0 if field == "0" else jl < 0
+            matches_coupling = jl == 0 if field == "0" else jl > 0 if coupling == "Jplus" else jl < 0
             if beta in runs and matches_coupling and float(params.get("h_abs", 0)) == float(field):
                 runs[beta][jl] = path
     return runs
@@ -114,7 +115,8 @@ def plot_case(name, runs, single_site, source, shell, component, output):
             data = load_keldysh(path, PAIRS[shell][size], component)
             handles[f"CspinDMFT $N={size}$"] = draw_series(panels, data, COLORS[size])
         for jl, path in sorted(single_site.get(beta, {}).items()):
-            label = rf"Single-site $J_L={jl:g}$"
+            jl_label = ">0" if jl > 0 else "<0" if jl < 0 else "=0"
+            label = rf"spinDMFT $J_L{jl_label}$"
             color = "#008ba3" if jl else "#a66b00"
             data = load_keldysh(path, None, component)
             handles[label] = draw_series(panels, data, color)
@@ -124,17 +126,16 @@ def plot_case(name, runs, single_site, source, shell, component, output):
         if not sizes and not single_site.get(beta) and qmc is None:
             for ax in panels:
                 ax.text(0.5, 0.5, "No data", transform=ax.transAxes, ha="center")
-        panels[0].text(0.96, 0.93, rf"$\beta={beta:g}$",
+        panels[0].text(0.96, 0.93, rf"$\beta J_Q={beta:g}$",
                        transform=panels[0].transAxes, ha="right", va="top")
-        panels[1].set_xlabel(r"$t$")
+        panels[1].set_xlabel(r"$t J_Q$")
         print(name, shell, component, beta, sizes, sorted(single_site.get(beta, {})),
               "QMC" if qmc is not None else "")
     axes[0, 0].set_xlim(0, TMAX)
-    pair_label = "ii" if shell == "onsite" else "ij"
-    shell_label = "" if shell == "onsite" else f" ({shell})"
+    correlation_label = "loc" if shell == "onsite" else shell
     for ax, part in zip(axes[:, 0], PARTS):
-        ax.set_ylabel(rf"$\mathrm{{{part}}}\, g^{{{component}}}_{{{pair_label}}}(t)$" + shell_label)
-    labels = sorted(handles, key=lambda label: (label != "QMC", label))
+        ax.set_ylabel(rf"$\mathrm{{{part}}}\, g^{{{component}}}_{{\mathrm{{{correlation_label}}}}}(t)$")
+    labels = sorted(handles, key=lambda label: (0 if label == "QMC" else 1 if label.startswith("spinDMFT") else 2, label))
     if "QMC" not in handles:
         fig.text(0.5, 0.065, "QMC data unavailable for this neighbor shell",
                  ha="center", fontsize="small")
@@ -147,7 +148,13 @@ def plot_case(name, runs, single_site, source, shell, component, output):
 
 
 def main():
-    output = ROOT / "Plots/Cubic_QMC_comparison"
+    global BETAS
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--betas", nargs=3, type=float, default=BETAS)
+    parser.add_argument("--output", type=Path, default=ROOT / "Plots/Cubic_QMC_comparison")
+    args = parser.parse_args()
+    BETAS = tuple(args.betas)
+    output = args.output
     output.mkdir(parents=True, exist_ok=True)
     plt.style.use(ROOT.parent / "spinDMFT_Keldysh/matplotlibrc")
     plt.rcParams["figure.autolayout"] = False
@@ -155,12 +162,14 @@ def main():
                     "FM_B0": "FM", "FM_B0p5": "FM_B"}
     for name, (directory, coupling, field) in CASES.items():
         runs = select_runs(ROOT / "Data/Cubic_beta_sweep" / directory)
-        pcn_runs = select_runs(ROOT / "Data/Cubic_beta_sweep_pcn" / directory)
-        for beta in BETAS:
-            runs[beta].update(pcn_runs[beta])
+        # Later batches take precedence, with earlier runs filling their gaps.
+        for batch in ("Cubic_beta_sweep_pcn", "Cubic_beta_sweep_pcn_Tmax8"):
+            batch_runs = select_runs(ROOT / "Data" / batch / directory)
+            for beta in BETAS:
+                runs[beta].update(batch_runs[beta])
         qmc_path = ROOT / "Data/QMC" / f"realtime_{coupling}_hz{field}_N32768_all_betas.hdf5"
         components = ("xx", "xy", "zz") if field != "0" else ("xx",)
-        single_site = {} if name == "AFM_B0p5" else select_single_site_runs(field)
+        single_site = select_single_site_runs(field, coupling)
         with h5py.File(qmc_path, "r") as source:
             for shell in PAIRS:
                 shell_folder = "local" if shell == "onsite" else shell

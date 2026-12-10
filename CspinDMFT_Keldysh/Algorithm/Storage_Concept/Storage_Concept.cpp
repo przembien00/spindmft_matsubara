@@ -151,13 +151,16 @@ void HDF5_Storage::store_main(const ParameterSpace& p,const Model& m,const Run_T
     string(ps,"check_gaussian_reconstruction",p.check_gaussian_reconstruction?"yes":"no");
     scalar(ps,"covariance_tolerance",p.covariance_tolerance); scalar(ps,"takagi_tolerance",p.takagi_tolerance); scalar(ps,"minimum_phase_magnitude",p.minimum_phase_magnitude);
     scalar(ps,"corrperiods",p.correlation_periods); string(ps,"init_corr_mode",p.init_corr_mode); string(ps,"init_diag_corr",p.init_diag_corr); string(ps,"init_nondiag_corr",p.init_nondiag_corr);
-    string(ps,"initial_correlations_src_file",p.initial_correlations_src_file); string(ps,"extrapolate_initial_spin_correlations",p.extrapolate_initial_spin_correlations?"yes":"no");
+    scalar(ps,"initial_staggered_moment",p.initial_staggered_moment);
+    string(ps,"initial_moment_axis",std::string(1,p.initial_moment_axis));
+    string(ps,"initial_correlations_src_file",p.initial_correlations_src_file); string(ps,"extrapolate_initial_spin_correlations","no");
     string(ps,"information_text",p.information_text); string(ps,"project_name",p.project_name); string(ps,"destination project_name",p.dst_project_name);
     string(ps,"filename_extension",p.filename_extension); string(ps,"filename",std::filesystem::path(m_filename).filename().string()); string(ps,"RealType","double"); integer(ps,"Run_ID",p.Run_ID);
     list(ps,"spin lengths",m.spins);
     category_dataset(ps,"correlation_categories, stored according to the hierarchy n, i-j",m.correlation_categories);
     dataset(ps,"spin-spin couplings",{m.sites,m.sites},m.J); dataset(ps,"expectation weights",{m.sites,m.sites},m.expectation_weights);
     dataset(ps,"correlation weights",{m.sites,m.sites,m.sites,m.sites},m.correlation_weights);
+    if(m.ordered_correlation_weights) integer(ps,"correlation_weight_convention_version",3);
     auto rtd=group(m_file,"runtimedata");
     history(rtd,runtime.real_time); list(rtd,"num_samples_per_core_history",runtime.real_time.sample_counts); integer(rtd,"generated_seed",runtime.generated_seed);
     integer(rtd,"actual_num_blocks_per_core",e.actual_num_blocks); integer(rtd,"samples_per_block",e.samples_per_block);
