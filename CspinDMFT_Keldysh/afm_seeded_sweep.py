@@ -152,7 +152,7 @@ def main():
                f"--preparationSamplesPerCore={row['preparation_samples']}",
                "--iterlimit=10", "--preparationIterlimit=20", "--reliterror=5",
                f"--dstproject=Cubic_AFM_seeded_Tmax8/N{size}/{case}"]
-    print(shlex.join(command), flush=True)
+    print(" ".join(shlex.quote(argument) for argument in command), flush=True)
     if not args.dry_run:
         for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
                     "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS", "BLAZE_NUM_THREADS"):
