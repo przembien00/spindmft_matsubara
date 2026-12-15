@@ -580,4 +580,135 @@ DenseComplexGaussianSampler::draw_contour_batch(size_t count,
     return fields;
 }
 
+IntervalGaussianSampler::IntervalGaussianSampler(const SymmetricCovarianceSource& covariance,
+    size_t imaginary_points,size_t real_steps,size_t substeps,size_t components,
+    size_t intervals,RealType lambda,RealType tolerance,bool check_reconstruction)
+{
+    const size_t real_intervals=real_steps*substeps;
+    const size_t matsubara_size=imaginary_points*components;
+    const size_t eta_size=real_intervals*components;
+    if(intervals<2||intervals>real_steps||!substeps||!components
+        ||covariance.dimension!=matsubara_size+2*eta_size+components
+        ||!std::isfinite(lambda)||lambda<RealType{})
+        throw std::invalid_argument("invalid interval Gaussian sampling grid or localization penalty");
+
+    // Round equal divisions to the nearest measurement edge.
+    for(size_t i=1;i<=intervals;++i)
+        m_cuts.push_back(static_cast<size_t>(std::round(
+            static_cast<long double>(i)*real_steps/intervals)));
+    std::vector<size_t> micro_cuts;
+    for(auto cut:m_cuts)micro_cuts.push_back(cut*substeps);
+
+    const size_t dimension=covariance.dimension;
+    const size_t shared_only=intervals;
+    std::vector<RealType> roots(dimension,RealType{1.});
+    std::vector<size_t> owner(dimension,0);
+    for(size_t row=matsubara_size;row<dimension;++row)
+    {
+        const bool eta=row<matsubara_size+eta_size;
+        roots[row]=std::sqrt(eta?RealType{2.}:RealType{0.5});
+        const size_t point=(row-matsubara_size-(eta?0:eta_size))/components;
+        const auto cut=std::upper_bound(micro_cuts.begin(),micro_cuts.end(),point);
+        const size_t index=static_cast<size_t>(cut-micro_cuts.begin());
+        // The last edge belongs to the last interval. Interior response
+        // boundaries are used on both sides of the cut and stay shared.
+        owner[row]=!eta&&index>0&&index<intervals&&micro_cuts[index-1]==point
+            ?shared_only:std::min(index,intervals-1);
+    }
+
+    struct LocalRow { size_t block{},index{}; };
+    std::vector<LocalRow> local_rows(dimension,{dimension,0});
+    std::vector<ComplexDynamicMatrix> local_blocks;
+    {
+        const auto original=symmetry_factors(SourceCovarianceView{covariance},&roots,nullptr,false);
+        m_largest=original->largest;
+        for(const auto& block:original->blocks)
+        {
+            const auto& L=block.factor->L;
+            const size_t rank=L.columns();
+            if(!rank)continue;
+            std::vector<std::vector<size_t>> rows(intervals+1);
+            for(size_t i=0;i<block.rows.size();++i)
+                rows[owner[block.rows[i]]].push_back(i);
+            for(size_t interval=0;interval<intervals;++interval)
+            {
+                const auto& inside=rows[interval];
+                if(inside.empty())continue;
+                ComplexDynamicMatrix projected(inside.size(),rank);
+                for(size_t i=0;i<inside.size();++i)
+                    blaze::row(projected,i)=blaze::row(L,inside[i]);
+
+                // Scale the entire objective by 1/(1+lambda). Build the
+                // out-of-interval Gram matrix directly to avoid cancellation
+                // for directions that are almost entirely local.
+                const RealType scale=RealType{1.}/(RealType{1.}+lambda);
+                TakagiRealMatrix objective=scale*blaze::real(blaze::ctrans(projected)*projected);
+                if(lambda>RealType{}&&inside.size()<L.rows())
+                {
+                    ComplexDynamicMatrix outside(L.rows()-inside.size(),rank);
+                    size_t dest{};
+                    for(size_t other=0;other<rows.size();++other)if(other!=interval)
+                        for(auto row:rows[other])
+                            blaze::row(outside,dest++)=blaze::row(L,row);
+                    objective-=(lambda*scale)*blaze::real(blaze::ctrans(outside)*outside);
+                }
+                blaze::DynamicVector<RealType> eigenvalues;
+                blaze::syevd(objective,eigenvalues,'V','L');
+                const RealType spectral_radius=std::max(std::abs(eigenvalues[0]),
+                    std::abs(eigenvalues[rank-1]));
+                const RealType threshold=std::max(scale*RealType{1e-10},
+                    RealType{100.}*std::numeric_limits<RealType>::epsilon()*spectral_radius);
+                const size_t first=std::upper_bound(eigenvalues.begin(),eigenvalues.end(),threshold)
+                    -eigenvalues.begin();
+                if(first==rank)continue;
+                // Blaze's row-major LAPACK output stores eigenvectors in rows.
+                const ComplexDynamicMatrix directions=projected*blaze::trans(
+                    blaze::submatrix(objective,first,0,rank-first,rank));
+                ComplexDynamicMatrix local=directions*blaze::trans(directions);
+                for(size_t i=0;i<inside.size();++i)
+                {
+                    const size_t row=block.rows[inside[i]];
+                    local_rows[row]={local_blocks.size(),i};
+                    for(size_t j=0;j<=i;++j)
+                    {
+                        const size_t col=block.rows[inside[j]];
+                        local(i,j)/=roots[row]*roots[col];
+                        local(j,i)=local(i,j);
+                    }
+                }
+                local_blocks.push_back(std::move(local));
+            }
+        }
+    }
+    const auto local_value=[&](size_t i,size_t j) -> ComplexType
+    {
+        const auto a=local_rows[i],b=local_rows[j];
+        if(a.block==dimension||a.block!=b.block)return {};
+        return local_blocks[a.block](a.index,b.index);
+    };
+    m_local=std::make_unique<DenseComplexGaussianSampler>(
+        SymmetricCovarianceSource{dimension,local_value},
+        matsubara_size,eta_size,tolerance,check_reconstruction);
+    m_shared=std::make_unique<DenseComplexGaussianSampler>(
+        SymmetricCovarianceSource{dimension,[&](size_t i,size_t j)
+        { return covariance.value(i,j)-local_value(i,j); }},
+        matsubara_size,eta_size,tolerance,check_reconstruction);
+}
+
+std::vector<IntervalGaussianSampler::ContourFieldSample>
+IntervalGaussianSampler::draw_group(std::mt19937& engine,size_t replicas)
+{
+    auto fields=m_local->draw_contour_batch(engine,replicas);
+    const auto shared=m_shared->draw_contour_batch(engine,1).front().edge_field;
+    for(auto& sample:fields)sample.edge_field+=shared;
+    return fields;
+}
+
+RealType IntervalGaussianSampler::reconstruction_error() const
+{ return std::max(m_local->reconstruction_error(),m_shared->reconstruction_error()); }
+size_t IntervalGaussianSampler::latent_dimension() const
+{ return m_local->latent_dimension()+m_shared->latent_dimension(); }
+size_t IntervalGaussianSampler::largest_factorization_dimension() const
+{ return m_largest; }
+
 }

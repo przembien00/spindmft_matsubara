@@ -141,4 +141,26 @@ class DenseComplexGaussianSampler : public JointComplexGaussianSampler
     std::normal_distribution<RealType> m_standard_normal{ RealType{0.}, RealType{1.} };
 };
 
+// Independent local fields on disjoint time intervals, plus one shared field
+// per group. Measurement cuts are also propagation boundaries.
+class IntervalGaussianSampler
+{
+ public:
+    using ContourFieldSample=JointComplexGaussianSampler::ContourFieldSample;
+    IntervalGaussianSampler(const SymmetricCovarianceSource& covariance,
+        size_t imaginary_points,size_t real_steps,size_t substeps,size_t components,
+        size_t intervals,RealType lambda,RealType tolerance,bool check_reconstruction);
+
+    const std::vector<size_t>& cuts() const { return m_cuts; }
+    std::vector<ContourFieldSample> draw_group(std::mt19937& engine,size_t replicas);
+    RealType reconstruction_error() const;
+    size_t latent_dimension() const;
+    size_t largest_factorization_dimension() const;
+
+ private:
+    std::vector<size_t> m_cuts;
+    size_t m_largest{};
+    std::unique_ptr<DenseComplexGaussianSampler> m_local,m_shared;
+};
+
 }
