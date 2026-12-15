@@ -204,6 +204,52 @@ int main() {
             auto n=layout.decode(i); require(layout.flat(n.sector,n.point,n.component)==i,"layout roundtrip");
         }
         check_cached_pcn(model,p,layout);
+        {
+            auto interval_parameters=p;
+            interval_parameters.real_time_layout=layout;
+            const size_t cut=2,micro_cut=cut*p.real_time_substeps;
+            const std::vector<C> mean((p.num_RealTimeSteps+1)*layout.components);
+            std::vector<Sampler::ContourFieldSample> fields(2);
+            for(size_t k=0;k<fields.size();++k) {
+                fields[k].edge_field.resize(layout.dimension());
+                for(size_t i=0;i<layout.dimension();++i) {
+                    const auto node=layout.decode(i);
+                    const double offset=node.sector==Sector::Nu&&node.point==micro_cut?0.:double(k);
+                    fields[k].edge_field[i]=C(.08*std::sin(double(i)+offset),.14*std::cos(double(i)+offset));
+                }
+            }
+            const auto group=func::measure_interval_group(model,interval_parameters,fields,{cut,3},mean);
+            auto expected=group;
+            expected.partition={};
+            std::fill(expected.correlations.values.begin(),expected.correlations.values.end(),C{});
+            std::fill(expected.magnetization.values.begin(),expected.magnetization.values.end(),C{});
+            std::fill(expected.closure.begin(),expected.closure.end(),C{});
+            for(const auto& first:fields)for(const auto& second:fields) {
+                Field combined=first.edge_field;
+                for(size_t i=0;i<layout.dimension();++i) {
+                    const auto node=layout.decode(i);
+                    if((node.sector==Sector::Eta&&node.point>=micro_cut)
+                        ||(node.sector==Sector::Nu&&node.point>micro_cut))
+                        combined[i]=second.edge_field[i];
+                }
+                const auto sample=measure<ContourCorrelations>(model,p,layout,combined,mean);
+                expected.partition+=sample.partition/4.;
+                const auto add=[](auto& dest,const auto& source) {
+                    for(size_t i=0;i<dest.size();++i)dest[i]+=source[i]/4.;
+                };
+                add(expected.correlations.values,sample.correlations.values);
+                add(expected.magnetization.values,sample.magnetization.values);
+                add(expected.closure,sample.closure);
+            }
+            near(group.partition,expected.partition,1e-12,"group partition average");
+            const auto check=[](const auto& got,const auto& expected) {
+                for(size_t i=0;i<got.size();++i)
+                    near(got[i],expected[i],1e-12,"cluster estimator matches all recombined paths");
+            };
+            check(group.correlations.values,expected.correlations.values);
+            check(group.magnetization.values,expected.magnetization.values);
+            check(group.closure,expected.closure);
+        }
         auto exact=func::isolated_correlations(model,p,4);
         auto exactmag=func::isolated_magnetization(model,p,4);
         Field zero(layout.dimension(),C{});

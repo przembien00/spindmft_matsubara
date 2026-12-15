@@ -38,8 +38,13 @@ public:
     double Tmax=1.,delta_real_t=.1;
     std::string real_time_evolution="staggered-strang";
     size_t num_SamplesPerCore=1000,num_PreparationSamplesPerCore=1000,num_blocks=32,num_SamplesPerSet=1;
+    size_t interval_count{},interval_replicas{8};
+    double interval_lambda{50};
+    size_t real_time_groups_per_core() const
+    { return interval_count?num_SamplesPerCore/interval_replicas:num_SamplesPerCore; }
     size_t Preparation_Iteration_Limit=20,Iteration_Limit=20;
     std::string seed="random",sampling_strategy="independent";
+    std::string preparation_sampling_strategy;
     unsigned long long generated_seed=0;
     double mh_step_size=.3;
     size_t mh_burn_in=100;
@@ -49,7 +54,7 @@ public:
     double covariance_tolerance=1e-10,takagi_tolerance=1e-8,minimum_phase_magnitude=1e-6;
     std::string init_corr_mode="generate",initial_correlations_src_file,init_diag_corr="imagtime-plateau",init_nondiag_corr="zero";
     double correlation_periods=1.;
-    double initial_staggered_moment=0.;
+    double initial_staggered_moment=0.,initial_uniform_moment=0.;
     char initial_moment_axis='z';
     std::vector<int> initial_sublattice_signs;
     std::string information_text,project_name,dst_project_name,filename_extension;

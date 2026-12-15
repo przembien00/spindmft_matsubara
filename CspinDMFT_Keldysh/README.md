@@ -122,17 +122,23 @@ Cluster-specific names follow `CspinDMFT`; contour-specific names follow
 | Temperature and symmetry | `beta`, `cstype=A/B/C/D`; cluster alias `stype` |
 | Contour grid | `numImagTimeSteps`, `numRealTimeSteps`, `Tmax`, `realTimeSubsteps` |
 | Sampling | `numSamplesPerCore`, `preparationSamplesPerCore`, `numSamplesPerSet`, `numBlocks`, `seed` |
-| Joint pCN | `samplingStrategy=pcn`, `jointMatsubaraPCN`, `mhStepSize`, `mhBurnIn` |
+| Joint pCN | `samplingStrategy=pcn`, `jointMatsubaraPCN`, `preparationSamplingStrategy`, `mhStepSize`, `mhBurnIn` |
+| Real-time interval averaging | `intervalCount`, `intervalReplicas`, `intervalLambda` |
 | Iteration | `reliterror`, `iterlimit`, `preparationIterlimit`, `itermode`, `absiterror` |
 | Contour diagnostics | `checkGaussianReconstruction`, `covarianceTolerance`, `takagiTolerance`, `minimumPhaseMagnitude` |
 | Feedback constraints | `constantMagnetization`, `noselfcons` |
-| Initialization | `initmode`, `initdcorr`, `initndcorr`, `corrperiods`, `loadinit`, `initcorrfile`, `impcorrfile`, `extrapolate` |
+| Initialization | `initmode`, `initdcorr`, `initndcorr`, `corrperiods`, `loadinit`, `initcorrfile`, `impcorrfile`, `extrapolate`, `initialUniformMoment`, `initialStaggeredMoment`, `initialMomentAxis` |
 | Prescribed harmonic bath | `bath=harmonic`, `bathOmega`, `bathCoupling`, `bathComponent` |
 | Naming and control | `info`, `fileext`, `numPrintDigits`, `runID` |
 
 `spinmodel` is an alias for `spinspinmodel`. Supported coupling matrices are
 the shared Physics models `ISO`, `Ising`, `XXZ`, `DRF`, `XY`, and `het`.
 The bath model defaults to the local model. Fields enter as `+h_i S_i^z`.
+
+`preparationSamplingStrategy` defaults to `samplingStrategy`. To combine
+pCN preparation with real-time interval averaging, set
+`--preparationSamplingStrategy=pcn --samplingStrategy=independent` and
+choose an `intervalCount` of at least two.
 `unifield=h` applies the same z field to every site. `stagfield=h` assigns
 `+h` to site 1 and alternates signs using BFS two-coloring of the configuration's
 spin-spin coupling graph (edges have `abs(J_ij) > 1e-12`). The graph must be
@@ -338,6 +344,29 @@ site, coupled through `bathComponent`, and performs one measurement iteration
 per stage. `noselfcons` performs one iteration per stage without a fixed-point
 convergence claim. Its real stage is seeded from measured preparation as
 usual; it is intended for diagnostics rather than a converged thermal bath.
+
+### Interval averaging
+
+The real-time stage can use interval averaging with independent sampling.
+For example, the frozen ferromagnetic dimer benchmark used
+
+```sh
+--intervalCount=2 --intervalReplicas=8 --intervalLambda=50 --numSamplesPerCore=32768
+```
+
+The sampler retains every cross-interval covariance. At each cut, it passes
+the averaged density and spin insertions into the next interval. All cluster
+sites share the cut locations, and both halves of a boundary response kick
+use the same field.
+
+`--intervalCount=0` selects direct sampling. With interval averaging,
+`numSamplesPerCore` counts path equivalents and must be divisible by
+`intervalReplicas`. Use a group count that can be divided into at least two
+equal statistical blocks, such as a multiple of `numBlocks`. HDF5 stores
+the interval settings and `real_time_groups_per_core`, and the block
+diagnostics count complete groups. See
+[interval_averaging.tex](../spinDMFT_Keldysh_staged/interval_averaging.tex)
+for the derivation and the comparison of penalties.
 
 ## Files and HDF5 layout
 

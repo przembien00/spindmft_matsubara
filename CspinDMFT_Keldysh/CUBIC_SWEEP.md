@@ -151,3 +151,41 @@ and ordering-field pairs both took about 80% of their original sampling
 time. The plan applies rate multipliers of 0.84 and 0.80, respectively, and
 rounds the sample counts to multiples of 32 for pCN blocking. The estimates
 retain the original preparation, burn-in, and setup allowances.
+
+## Sweep with real-time interval averaging
+
+Build the updated solver on the cluster, then run from the repository root.
+
+```sh
+bash CspinDMFT_Keldysh/slurm_cubic_interval_averaging.sh --dry-run 0
+bash CspinDMFT_Keldysh/slurm_cubic_interval_averaging.sh --submit
+```
+
+The launcher repeats the N=4 and N=7 cases from the Tmax=8 cubic pCN sweep.
+At each size and beta, it runs FM and AFM in unseeded zero field
+(symmetry A), and in zero field with a `0.005` initial z moment
+(symmetry C, uniform for FM and staggered for AFM). The uniform `h_z=0.5`
+jobs use symmetry C for FM and symmetry D with a staggered initial x
+moment of `0.005` for AFM.
+
+| Tasks | Sites | Beta values | Jobs | Wall time | Real/preparation paths per rank, zero | Real/preparation paths per rank, field or seed |
+|---|---:|---|---:|---:|---:|---:|
+| 0–65 | 7 | All 11 | 66 | 30 h | 104 / 8 | 48 / 8 |
+| 66–107 | 4 | 2, 2.5, 3, 3.5, 4, 4.5, 5 | 42 | 18 h | 23,616 / 1,984 | 10,080 / 768 |
+
+All 11 denotes beta = 0.2, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5 and 5.
+Each of the 108 jobs uses 16 MPI ranks, 50 imaginary-time intervals,
+and 120 real-time intervals.
+The iteration caps are 20 for preparation and 10 for real time.
+
+Matsubara preparation uses pCN with 100 burn-in proposals per iteration.
+The proposal step is 0.7 with an applied field or a seed. In unseeded zero
+field it is 0.8 through beta=1.5, 0.75 at 2 and 2.5, 0.7 at 3 and 3.5,
+0.65 at 4 and 4.5, and 0.6 at 5. Real time uses independent sampling
+with two intervals, eight replicas per group and a penalty of 50.
+
+The requested wall times and sample counts come from the original sweeps.
+Actual runtimes for the new estimator on the cluster are unmeasured.
+Explicit `--array` selections use the script's 30-hour default, which
+can be overridden with `--time`. Output is stored in
+`Data/Cubic_interval_averaging_Tmax8/{FM,AFM}/{zero,hz0p5,seeded}`.

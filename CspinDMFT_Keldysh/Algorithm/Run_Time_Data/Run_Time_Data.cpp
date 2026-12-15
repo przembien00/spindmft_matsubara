@@ -84,17 +84,18 @@ bool RunTimeData::record(const ParameterSpace& p,const Model& model,const Correl
     else if(stop_requested) statistics.termination="by hand";
     else if(statistics.num_Iterations>=(prep?p.Preparation_Iteration_Limit:p.Iteration_Limit)) statistics.termination="by iteration limit";
     const auto format=[&](double value) { return print::round_value_to_string(value,p.num_PrintDigits); };
+    const bool pcn=(prep?p.preparation_sampling_strategy:p.sampling_strategy)=="pcn";
     print::print_R0(rank,std::string{"Iteration step finished:\n"}
         +print::quantity_to_output_line(36,p.uses_harmonic_bath()?"initial-guess difference (unused)":prep
             ?"raw Matsubara absolute residual":"raw complex fixed-point residual",format(error.absolute))
         +print::quantity_to_output_line(36,"largest standardized residual",format(error.standardized))
         +print::quantity_to_output_line(36,prep?"absolute Matsubara threshold":"standardized residual threshold",
             format(prep?preparation_threshold(p,model):p.iteration_error_sigma_threshold))
-        +print::quantity_to_output_line(36,p.sampling_strategy=="pcn"?"sampled-Z phase magnitude":"average phase magnitude",format(statistics.average_phase))
+        +print::quantity_to_output_line(36,pcn?"sampled-Z phase magnitude":"average phase magnitude",format(statistics.average_phase))
         +print::quantity_to_output_line(36,"complex-weight N_eff",format(statistics.effective_sample_size))
         +print::quantity_to_output_line(36,"largest Gaussian factor block",std::to_string(statistics.largest_factorization_dimension))
         +print::quantity_to_output_line(36,"closed-contour trace residual",format(closure_residual)));
-    if(p.sampling_strategy=="pcn")
+    if(pcn)
         print::print_R0(rank,print::quantity_to_output_line(36,"MH acceptance rate",format(statistics.acceptance_rate))
             +print::quantity_to_output_line(36,"zero-modulus rejection rate",format(statistics.zero_modulus_rejection_rate)));
     if(statistics.termination=="by convergence")

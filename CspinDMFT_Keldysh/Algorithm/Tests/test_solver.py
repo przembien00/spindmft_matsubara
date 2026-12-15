@@ -123,6 +123,13 @@ with tempfile.TemporaryDirectory(prefix='cluster-native-') as directory:
     assert exact.name.startswith('spinmodel=ISO__config=dimer__beta=1.7__unifield=0.4')
     assert '__prop=' not in exact.name
     assert '__substeps=2_exact.hdf5' in exact.name
+    interval=run(root,'interval',('--intervalCount=2','--intervalReplicas=3','--intervalLambda=25'))
+    with h5py.File(interval) as f, h5py.File(exact) as ref:
+        p,r=f['parameters'].attrs,f['runtimedata'].attrs
+        assert p['interval_count']==2 and p['interval_lambda']==25
+        assert p['num_SamplesPerCore']==24 and p['real_time_groups_per_core']==8
+        assert r['actual_num_blocks_per_core']*r['samples_per_block']==8
+        np.testing.assert_allclose(correlations(f['results']),correlations(ref['results']),atol=2e-13,rtol=0)
     s=[np.array([[0,1],[1,0]],complex)/2,np.array([[0,-1j],[1j,0]],complex)/2,np.diag([.5,-.5])]
     ops=[np.kron(v,np.eye(2)) for v in s]+[np.kron(np.eye(2),v) for v in s]
     H=.7*sum(ops[a]@ops[3+a] for a in range(3))+.4*(ops[2]+ops[5])

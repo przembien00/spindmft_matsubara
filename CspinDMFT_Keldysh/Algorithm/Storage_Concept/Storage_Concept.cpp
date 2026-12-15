@@ -143,6 +143,12 @@ void HDF5_Storage::store_main(const ParameterSpace& p,const Model& m,const Run_T
     integer(ps,"num_PreparationSamplesPerCore",p.num_PreparationSamplesPerCore); integer(ps,"num_PreparationSamples",p.num_PreparationSamplesPerCore*p.get_num_Cores());
     integer(ps,"num_Cores",p.get_num_Cores()); integer(ps,"num_SamplesPerSet",p.num_SamplesPerSet); integer(ps,"num_blocks",p.num_blocks);
     string(ps,"seed",p.seed); string(ps,"sampling_strategy",p.sampling_strategy); scalar(ps,"mh_step_size",p.mh_step_size); integer(ps,"mh_burn_in",p.mh_burn_in);
+    if(p.interval_count) {
+        integer(ps,"interval_count",p.interval_count);
+        integer(ps,"interval_replicas",p.interval_replicas);
+        scalar(ps,"interval_lambda",p.interval_lambda);
+        integer(ps,"real_time_groups_per_core",p.real_time_groups_per_core());
+    }
     if(p.sampling_strategy=="pcn") string(ps,"pcn_updated_coordinates","current joint Takagi Matsubara row space; fresh null-space real latents each production step");
     string(ps,"adaptive_sample_size","no");
     integer(ps,"Iteration_Limit",p.Iteration_Limit); integer(ps,"Preparation_Iteration_Limit",p.Preparation_Iteration_Limit);
@@ -152,6 +158,7 @@ void HDF5_Storage::store_main(const ParameterSpace& p,const Model& m,const Run_T
     scalar(ps,"covariance_tolerance",p.covariance_tolerance); scalar(ps,"takagi_tolerance",p.takagi_tolerance); scalar(ps,"minimum_phase_magnitude",p.minimum_phase_magnitude);
     scalar(ps,"corrperiods",p.correlation_periods); string(ps,"init_corr_mode",p.init_corr_mode); string(ps,"init_diag_corr",p.init_diag_corr); string(ps,"init_nondiag_corr",p.init_nondiag_corr);
     scalar(ps,"initial_staggered_moment",p.initial_staggered_moment);
+    scalar(ps,"initial_uniform_moment",p.initial_uniform_moment);
     string(ps,"initial_moment_axis",std::string(1,p.initial_moment_axis));
     string(ps,"initial_correlations_src_file",p.initial_correlations_src_file); string(ps,"extrapolate_initial_spin_correlations","no");
     string(ps,"information_text",p.information_text); string(ps,"project_name",p.project_name); string(ps,"destination project_name",p.dst_project_name);
@@ -180,7 +187,7 @@ void HDF5_Storage::store_preparation(const ParameterSpace& p,const Model& m,cons
     auto prep=group(m_file,"preparation"); history(prep,rt.preparation);
     scalar(prep,"absolute_iteration_error_threshold",rt.preparation_threshold(p,m));
     integer(prep,"samples_per_core",e.samples_per_core); integer(prep,"iteration_limit",p.Preparation_Iteration_Limit);
-    string(prep,"sampling_strategy",p.sampling_strategy); integer(prep,"actual_num_blocks_per_core",e.actual_num_blocks); integer(prep,"samples_per_block",e.samples_per_block);
+    string(prep,"sampling_strategy",p.preparation_sampling_strategy); integer(prep,"actual_num_blocks_per_core",e.actual_num_blocks); integer(prep,"samples_per_block",e.samples_per_block);
     correlations(prep,"Re_correlation",values,p.correlation_symmetry_type,false,true);
     correlations(prep,"Im_correlation",values,p.correlation_symmetry_type,true,true);
     store_magnetization(prep,"Re_magnetization",moments,false); store_magnetization(prep,"Im_magnetization",moments,true); errors(prep,e,p.correlation_symmetry_type,true);

@@ -73,8 +73,12 @@ ParameterSpace::ParameterSpace(int argc,char* const argv[],int world_size,int ra
       ("numSamplesPerCore",po::value(&num_SamplesPerCore)->default_value(num_SamplesPerCore),"production samples per rank and iteration")
       ("preparationSamplesPerCore",po::value(&preparation_samples)->default_value(0),"preparation samples; 0 uses numSamplesPerCore")
       ("numSamplesPerSet",po::value(&num_SamplesPerSet)->default_value(1),"independent field batch size")
+      ("intervalCount",po::value(&interval_count)->default_value(interval_count),"number of real-time intervals for product averaging (0 disables)")
+      ("intervalReplicas",po::value(&interval_replicas)->default_value(interval_replicas),"local replicas per independent interval group")
+      ("intervalLambda",po::value(&interval_lambda)->default_value(interval_lambda),"nonnegative leakage penalty for the interval covariance split")
       ("numBlocks",po::value(&num_blocks)->default_value(num_blocks),"requested contiguous blocks per rank")
       ("samplingStrategy",po::value(&sampling_strategy)->default_value(sampling_strategy),"independent or pcn")
+      ("preparationSamplingStrategy",po::value(&preparation_sampling_strategy),"Matsubara sampler: independent or pcn; defaults to samplingStrategy")
       ("jointMatsubaraPCN",po::value(&joint)->default_value(false)->implicit_value(true),"pCN alias on current joint Matsubara row space")
       ("mhStepSize",po::value(&mh_step_size)->default_value(mh_step_size),"pCN proposal parameter in (0,1]")
       ("mhBurnIn",po::value(&mh_burn_in)->default_value(mh_burn_in),"pCN burn-in after each covariance update")
@@ -94,7 +98,8 @@ ParameterSpace::ParameterSpace(int argc,char* const argv[],int world_size,int ra
       ("initndcorr",po::value(&init_nondiag_corr)->default_value(init_nondiag_corr),"zero, sin or isolated")
       ("corrperiods",po::value(&correlation_periods)->default_value(correlation_periods),"number of initial cosine/sine periods on [0,beta]")
       ("initialStaggeredMoment",po::value(&initial_staggered_moment)->default_value(0.),"initial staggered moment amplitude; no applied field")
-      ("initialMomentAxis",po::value(&initial_moment_axis)->default_value('z'),"initial staggered moment direction x, y or z")
+      ("initialUniformMoment",po::value(&initial_uniform_moment)->default_value(0.),"initial uniform moment amplitude; no applied field")
+      ("initialMomentAxis",po::value(&initial_moment_axis)->default_value('z'),"initial moment direction x, y or z")
       ("loadinit","import initial preparation correlations")
       ("initcorrfile",po::value(&initial_correlations_src_file),"initial correlation file; [auto] uses the generated destination name")
       ("impcorrfile",po::value<std::string>(),"CspinDMFT alias for initcorrfile")
@@ -145,6 +150,7 @@ ParameterSpace::ParameterSpace(int argc,char* const argv[],int world_size,int ra
         if(!vm["samplingStrategy"].defaulted() && sampling_strategy!="pcn") throw std::invalid_argument("conflicting pCN options");
         sampling_strategy="pcn";
     } else if(!vm["jointMatsubaraPCN"].defaulted() && sampling_strategy=="pcn") throw std::invalid_argument("conflicting pCN options");
+    if(!vm.count("preparationSamplingStrategy")) preparation_sampling_strategy=sampling_strategy;
     num_PreparationSamplesPerCore=preparation_samples?preparation_samples:num_SamplesPerCore;
     Preparation_Iteration_Limit=preparation_limit?preparation_limit:Iteration_Limit;
     if(!vm.count("dstproject")) dst_project_name=project_name;
@@ -223,16 +229,28 @@ void ParameterSpace::validate() const {
         throw std::invalid_argument("total sample count overflows size_t");
     if(num_RealTimeSteps>(std::numeric_limits<size_t>::max()/6-1)/real_time_substeps || num_TimeSteps>std::numeric_limits<size_t>::max()/6-1)
         throw std::invalid_argument("contour grid overflow");
-    if(!one_of(sampling_strategy,{"independent","pcn"}) || !(mh_step_size>0 && mh_step_size<=1)) throw std::invalid_argument("invalid sampling strategy or mhStepSize");
+    if(!std::isfinite(interval_lambda)||interval_lambda<0.)
+        throw std::invalid_argument("intervalLambda must be finite and nonnegative");
+    if(interval_count && (interval_count<2||interval_count>num_RealTimeSteps
+        ||!interval_replicas||num_SamplesPerCore%interval_replicas
+        ||real_time_groups_per_core()<4||sampling_strategy!="independent"))
+        throw std::invalid_argument("interval averaging requires independent real-time sampling, 2 to numRealTimeSteps intervals, and numSamplesPerCore divisible by intervalReplicas with at least four groups");
+    if(!one_of(sampling_strategy,{"independent","pcn"}) ||
+       !one_of(preparation_sampling_strategy,{"independent","pcn"}) ||
+       !(mh_step_size>0 && mh_step_size<=1)) throw std::invalid_argument("invalid sampling strategy or mhStepSize");
     if(!one_of(iteration_error_mode,{"absolute","relative"}) || iteration_error_sigma_threshold<0
        || covariance_tolerance<0 || !(takagi_tolerance>0) || minimum_phase_magnitude<0 || minimum_phase_magnitude>1)
         throw std::invalid_argument("invalid convergence or diagnostic tolerance");
     if(!time_translation_invariant || real_time_evolution!="staggered-strang") throw std::invalid_argument("this cluster solver supports equilibrium staggered-strang only");
     if(!std::isfinite(initial_staggered_moment) || std::abs(initial_staggered_moment)>.5)
         throw std::invalid_argument("initialStaggeredMoment must be finite and at most 0.5 in magnitude");
+    if(!std::isfinite(initial_uniform_moment) || std::abs(initial_uniform_moment)>.5)
+        throw std::invalid_argument("initialUniformMoment must be finite and at most 0.5 in magnitude");
+    if(initial_uniform_moment!=0. && initial_staggered_moment!=0.)
+        throw std::invalid_argument("choose either a uniform or a staggered initial moment");
     if(std::string("xyz").find(initial_moment_axis)==std::string::npos)
         throw std::invalid_argument("initialMomentAxis must be x, y or z");
-    if(initial_staggered_moment!=0. && (correlation_symmetry_type=='A' ||
+    if((initial_staggered_moment!=0. || initial_uniform_moment!=0.) && (correlation_symmetry_type=='A' ||
        (correlation_symmetry_type!='D' && initial_moment_axis!='z')))
         throw std::invalid_argument("initial moment axis is not retained by the chosen symmetry");
     if(std::string("ABCD").find(correlation_symmetry_type)==std::string::npos) throw std::invalid_argument("cstype must be A, B, C or D");
@@ -324,9 +342,17 @@ std::string ParameterSpace::create_essentials_string(const Mean_Field_Models::Mo
     line("num_PreparationSamples",std::to_string(num_PreparationSamplesPerCore*num_Cores));
     line("num_PreparationSamplesPerCore",std::to_string(num_PreparationSamplesPerCore));
     line("sampling_strategy",sampling_strategy);
-    line("staged_field_sampling","full-contour Takagi");
+    if(preparation_sampling_strategy!=sampling_strategy)
+        line("preparation_sampling_strategy",preparation_sampling_strategy);
+    if(interval_count) {
+        line("interval_count",std::to_string(interval_count));
+        line("interval_replicas",std::to_string(interval_replicas));
+        line("interval_lambda",std::to_string(interval_lambda));
+        line("real_time_groups_per_core",std::to_string(real_time_groups_per_core()));
+    }
+    line("staged_field_sampling",interval_count?"interval-averaged Takagi":"full-contour Takagi");
     line("check_gaussian_reconstruction",check_gaussian_reconstruction?"true":"false");
-    if(sampling_strategy=="pcn") {
+    if(sampling_strategy=="pcn" || preparation_sampling_strategy=="pcn") {
         line("pcn_target","p0(a)|Z_M(L_M U a)|; fresh joint null-space draws");
         line("mh_step_size",number(mh_step_size));
         line("mh_burn_in",std::to_string(mh_burn_in));
@@ -357,7 +383,11 @@ std::string ParameterSpace::create_filename_string() const {
     if(noise.m_name!="none") name+="__"+noise.compact_info(num_PrintDigits);
     if(uses_harmonic_bath()) name+="__bath=harmonic_omega="+number(bath_frequency)+"_g="+number(bath_coupling)+"_component="+bath_component;
     if(constant_magnetization_time) name+="__mag=constant";
+    if(initial_uniform_moment!=0.)
+        name+="__uniform_m0="+std::string(1,initial_moment_axis)+number(initial_uniform_moment);
     if(real_time_substeps!=1) name+="__substeps="+std::to_string(real_time_substeps);
+    if(interval_count)name+="__intervals="+std::to_string(interval_count)
+        +"_K="+std::to_string(interval_replicas)+"_lambda="+number(interval_lambda);
     if(!filename_extension.empty()) name+="_"+filename_extension;
     if(name.size()>220) name.resize(220);
     return name;

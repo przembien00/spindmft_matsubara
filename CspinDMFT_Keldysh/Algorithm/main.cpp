@@ -14,9 +14,9 @@ int main(int argc,char** argv) {
     ClusterMagnetization preparation_magnetization=func::generate_initial_magnetization(model,parameters);
     auto next_preparation_correlations=preparation_correlations;
     auto next_preparation_magnetization=preparation_magnetization;
-    const bool pcn=parameters.sampling_strategy=="pcn";
     clock.measure("initialization");
     while(runtime.preparation.termination.empty()) {
+        const bool pcn=parameters.preparation_sampling_strategy=="pcn";
         clock.new_iteration();
         print::print_R0(rank,"\n--- Matsubara iteration "
             +std::to_string(runtime.preparation.num_Iterations+1)+" ---\n");
@@ -90,19 +90,30 @@ int main(int argc,char** argv) {
     func::seed_from_preparation(preparation_correlations,preparation_magnetization,correlations,magnetization);
     auto next_correlations=correlations;
     auto next_magnetization=magnetization;
+    const bool pcn=parameters.sampling_strategy=="pcn";
     print::print_R0(rank,std::string{"\nMatsubara preparation frozen. Starting "}
-        +(parameters.sampling_strategy=="pcn"?"joint-Takagi Matsubara pCN":"joint-Takagi")
+        +(pcn?"joint-Takagi Matsubara pCN":parameters.interval_count?"interval-averaged Takagi":"joint-Takagi")
         +" mixed/real-time iteration.\n");
     while(runtime.real_time.termination.empty()) {
         clock.new_iteration();
         print::print_R0(rank,"\n--- Mixed/real-time iteration "
             +std::to_string(runtime.real_time.num_Iterations+1)+" ---\n");
         func::constrain_feedback(correlations,magnetization,preparation_correlations,preparation_magnetization,parameters);
-        const size_t samples=parameters.num_SamplesPerCore;
+        const size_t samples=parameters.real_time_groups_per_core();
         // Construct the current field law before drawing any trajectories.
-        Sampler sampler(mfm::covariance_source(model,parameters,correlations,magnetization,parameters.real_time_layout),
-            parameters.real_time_layout.ni*parameters.real_time_layout.components,
-            parameters.real_time_layout.intervals*parameters.real_time_layout.components,parameters.takagi_tolerance,parameters.check_gaussian_reconstruction);
+        const auto& layout=parameters.real_time_layout;
+        const auto covariance=mfm::covariance_source(model,parameters,correlations,magnetization,layout);
+        std::unique_ptr<Sampler> sampler;
+        std::unique_ptr<spinDMFT::Functions::IntervalGaussianSampler> interval_sampler;
+        if(parameters.interval_count)
+            interval_sampler=std::make_unique<spinDMFT::Functions::IntervalGaussianSampler>(
+                covariance,layout.ni,parameters.num_RealTimeSteps,parameters.real_time_substeps,
+                layout.components,parameters.interval_count,parameters.interval_lambda,
+                parameters.takagi_tolerance,parameters.check_gaussian_reconstruction);
+        else
+            sampler=std::make_unique<Sampler>(covariance,layout.ni*layout.components,
+                layout.intervals*layout.components,parameters.takagi_tolerance,
+                parameters.check_gaussian_reconstruction);
         const auto mean=parameters.uses_harmonic_bath()?std::vector<C>((parameters.num_RealTimeSteps+1)*model.operators.size()):mfm::mean_field(model,magnetization);
         std::seed_seq seed{static_cast<unsigned>(parameters.generated_seed),static_cast<unsigned>(parameters.generated_seed>>32),
             static_cast<unsigned>(rank),static_cast<unsigned>(runtime.real_time.num_Iterations),1u};
@@ -110,7 +121,7 @@ int main(int argc,char** argv) {
         clock.measure("joint field distribution");
         std::unique_ptr<func::MatsubaraPCNChain> chain;
         if(pcn) {
-            chain=std::make_unique<func::MatsubaraPCNChain>(model,parameters,sampler,mean,engine);
+            chain=std::make_unique<func::MatsubaraPCNChain>(model,parameters,*sampler,mean,engine);
             for(size_t burn=0;burn<parameters.mh_burn_in;++burn) chain->step();
             chain->reset_statistics();
         }
@@ -125,8 +136,12 @@ int main(int argc,char** argv) {
                     chain->step();
                     return chain->measure_real_time(parameters.real_time_layout,mean);
                 }
+                if(interval_sampler)
+                    return func::measure_interval_group(model,parameters,
+                        interval_sampler->draw_group(engine,parameters.interval_replicas),
+                        interval_sampler->cuts(),mean);
                 if(index%parameters.num_SamplesPerSet==0)
-                    batch=sampler.draw_contour_batch(engine,std::min(parameters.num_SamplesPerSet,samples-index));
+                    batch=sampler->draw_contour_batch(engine,std::min(parameters.num_SamplesPerSet,samples-index));
                 const auto field=std::move(batch[index%parameters.num_SamplesPerSet].edge_field);
                 return func::measure<ContourCorrelations>(model,parameters,parameters.real_time_layout,
                     field,mean);
@@ -139,9 +154,13 @@ int main(int argc,char** argv) {
         clock.measure("mixed real-time sampling");
         // Reduce paired numerator/partition sums and estimate their errors.
         func::reduce_and_normalize(next_correlations,next_magnetization,runtime.real_time,ranks);
-        runtime.real_time.factorization_error=sampler.reconstruction_error();
-        runtime.real_time.latent_dimension=sampler.latent_dimension();
-        runtime.real_time.largest_factorization_dimension=sampler.largest_factorization_dimension();
+        const auto record_factorization=[&](const auto& distribution) {
+            runtime.real_time.factorization_error=distribution.reconstruction_error();
+            runtime.real_time.latent_dimension=distribution.latent_dimension();
+            runtime.real_time.largest_factorization_dimension=distribution.largest_factorization_dimension();
+        };
+        if(interval_sampler)record_factorization(*interval_sampler);
+        else record_factorization(*sampler);
         double rates[2]{pcn?chain->acceptance_rate():0.,pcn?chain->zero_modulus_rejection_rate():0.};
         MPI_Allreduce(MPI_IN_PLACE,rates,2,MPI_DOUBLE,MPI_SUM,MPI_COMM_WORLD);
         runtime.real_time.acceptance_rate=rates[0]/double(ranks);

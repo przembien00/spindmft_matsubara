@@ -101,10 +101,13 @@ ClusterMagnetization isolated_magnetization_impl(const Model& model,const Parame
 }
 ClusterMagnetization generate_initial_magnetization(const Model& model,const ParameterSpace& p) {
     auto result=p.init_corr_mode=="import"?import_initial_magnetization(model,p):isolated_magnetization_impl(model,p);
-    if(p.initial_staggered_moment!=0.) {
+    if(p.initial_staggered_moment!=0. || p.initial_uniform_moment!=0.) {
         const size_t axis=std::string("xyz").find(p.initial_moment_axis);
-        for(size_t i=0;i<model.sites;++i)
-            result.set(3*i+axis,result.m(3*i+axis)+p.initial_sublattice_signs.at(i)*p.initial_staggered_moment);
+        for(size_t i=0;i<model.sites;++i) {
+            const double moment=p.initial_staggered_moment!=0.
+                ?p.initial_sublattice_signs.at(i)*p.initial_staggered_moment:p.initial_uniform_moment;
+            result.set(3*i+axis,result.m(3*i+axis)+moment);
+        }
     }
     return result;
 }
@@ -158,6 +161,119 @@ C propagate_matsubara(const Model& model,const ParameterSpace& p,const Layout& l
     return path->partition;
 }
 
+namespace {
+using IntervalGaussianSampler=spinDMFT::Functions::IntervalGaussianSampler;
+
+// The same staggered Strang step is used by direct and interval sampling.
+class RealTimePrefix {
+public:
+    RealTimePrefix(const Model& model,const ParameterSpace& p,const Layout& layout,
+        const Field& field,const std::vector<C>& mean,size_t start)
+        : forward(model.identity),backward(model.identity),m_model(model),m_parameters(p),
+          m_layout(layout),m_field(field),m_mean(mean),m_dt(p.delta_real_t/double(p.real_time_substeps)) {
+        if(layout.intervals) m_boundary=kick(start*p.real_time_substeps);
+    }
+
+    void advance(size_t t) {
+        const size_t nc=m_layout.components,q=m_parameters.real_time_substeps;
+        for(size_t j=0;j<q;++j) {
+            const size_t micro=(t-1)*q+j;
+            Matrix eta=node(Sector::Eta,micro,m_model.hamiltonian);
+            const double fraction=(double(j)+.5)/double(q);
+            for(size_t a=0;a<nc;++a)
+                eta+=((1.-fraction)*m_mean[(t-1)*nc+a]+fraction*m_mean[t*nc+a])*m_model.operators[a];
+            Matrix right=kick(micro+1);
+            const Matrix u=right*exponential(C(0,-m_dt)*eta)*m_boundary;
+            const Matrix b=m_boundary*exponential(C(0,m_dt)*eta)*right;
+            forward=u*forward; backward=backward*b;
+            m_boundary=std::move(right);
+        }
+    }
+
+    Matrix forward,backward;
+private:
+    Matrix node(Sector sector,size_t point,Matrix h) const {
+        for(size_t a=0;a<m_layout.components;++a)
+            h+=m_field[m_layout.flat(sector,point,a)]*m_model.operators[a];
+        return h;
+    }
+    Matrix kick(size_t point) const {
+        return exponential(C(0,-m_dt/4.)*node(Sector::Nu,point,
+            Matrix(m_model.identity.rows(),m_model.identity.columns(),C{})));
+    }
+
+    const Model& m_model;
+    const ParameterSpace& m_parameters;
+    const Layout& m_layout;
+    const Field& m_field;
+    const std::vector<C>& m_mean;
+    double m_dt;
+    Matrix m_boundary;
+};
+
+template<class Correlations>
+class ContourMeasurement {
+public:
+    ContourMeasurement(const Model& model,const ParameterSpace& p,const Layout& l,size_t nt)
+        : sample{make_correlations<Correlations>(nt,model.sites,l.ni,p.correlation_symmetry_type,
+                model.correlation_categories),
+            make_magnetization<MagnetizationFor<Correlations>>(nt,model.sites,p.correlation_symmetry_type),
+            std::vector<C>(nt),C{}},
+          right_needed(l.components),m_model(model),m_left_needed(l.components),
+          m_transformed(l.components),m_ni(l.ni) {
+        for(auto ij:sample.correlations.categories) for(auto ab:sample.correlations.directions) {
+            m_left_needed[3*ij[0]+ab[0]]=true;
+            right_needed[3*ij[1]+ab[1]]=true;
+        }
+        for(size_t i=0;i<model.sites;++i) for(size_t a:sample.magnetization.directions)
+            m_left_needed[3*i+a]=true;
+    }
+
+    void prepare_insertions(const MatsubaraPath& path,std::vector<Matrix>& insertions) const {
+        insertions.resize(right_needed.size()*m_ni);
+        Matrix suffix=m_model.identity;
+        for(size_t k=m_ni;k-->0;) {
+            for(size_t b=0;b<right_needed.size();++b) if(right_needed[b])
+                insertions[b*m_ni+k]=suffix*m_model.operators[b]*path.prefix[k];
+            if(k) suffix=suffix*path.steps[k-1];
+        }
+    }
+
+    template<bool Group=false>
+    void record(size_t t,const RealTimePrefix& prefix,const Matrix& density,
+        const std::vector<Matrix>& insertions,RealType weight=1.) {
+        const auto& forward=prefix.forward;
+        const auto& backward=prefix.backward;
+        const Matrix closed=forward*density*backward;
+        sample.closure[t]+=weight*blaze::trace(closed);
+        for(size_t a=0;a<m_left_needed.size();++a) if(m_left_needed[a])
+            m_transformed[a]=backward*m_model.operators[a]*forward;
+        for(size_t i=0;i<m_model.sites;++i) for(size_t a:sample.magnetization.directions) {
+            const size_t index=3*i+a;
+            C value=weight*contract(density,m_transformed[index]);
+            if constexpr(Group)value+=magnetization(sample.magnetization,t,index);
+            set_magnetization(sample.magnetization,t,index,value);
+        }
+        for(auto ij:sample.correlations.categories) for(auto ab:sample.correlations.directions) {
+            const size_t a=3*ij[0]+ab[0],b=3*ij[1]+ab[1];
+            for(size_t k=0;k<m_ni;++k) {
+                C value=weight*contract(insertions[b*m_ni+k],m_transformed[a]);
+                if constexpr(Group)value+=correlation(sample.correlations,t,a,b,k);
+                set_correlation(sample.correlations,t,a,b,k,value);
+            }
+        }
+    }
+
+    BasicSample<Correlations> sample;
+    std::vector<bool> right_needed;
+private:
+    const Model& m_model;
+    std::vector<bool> m_left_needed;
+    std::vector<Matrix> m_transformed;
+    size_t m_ni;
+};
+}
+
 template<class Correlations>
 BasicSample<Correlations> measure_from_matsubara(const Model& model,const ParameterSpace& p,
     const Layout& l,const Field& field,const std::vector<C>& mean,const MatsubaraPath& path,
@@ -167,65 +283,68 @@ BasicSample<Correlations> measure_from_matsubara(const Model& model,const Parame
         || path.prefix.size()!=ni || path.steps.size()+1!=ni
         || (reuse_insertions && insertions.size()!=nc*ni))
         throw std::invalid_argument("measurement grid mismatch");
-    const auto node_h=[&](Sector sector,size_t point,bool rest) {
-        Matrix h=rest?model.hamiltonian:Matrix(model.identity.rows(),model.identity.columns(),C{});
-        for(size_t a=0;a<nc;++a) h+=field[l.flat(sector,point,a)]*model.operators[a];
-        return h;
-    };
-    auto correlations=make_correlations<Correlations>(nt,model.sites,ni,p.correlation_symmetry_type,model.correlation_categories);
-    auto magnetization=make_magnetization<MagnetizationFor<Correlations>>(nt,model.sites,p.correlation_symmetry_type);
-    std::vector<bool> left_needed(nc);
-    for(auto ij:correlations.categories) for(auto ab:correlations.directions)
-        left_needed[3*ij[0]+ab[0]]=true;
-    for(size_t i=0;i<model.sites;++i) for(size_t a:magnetization.directions) left_needed[3*i+a]=true;
-    if(!reuse_insertions) {
-        // Keep only requested insertions and one running suffix matrix.
-        std::vector<bool> right_needed(nc);
-        for(auto ij:correlations.categories) for(auto ab:correlations.directions)
-            right_needed[3*ij[1]+ab[1]]=true;
-        insertions.resize(nc*ni);
-        Matrix suffix=model.identity;
-        for(size_t k=ni;k-->0;) {
-            for(size_t b=0;b<nc;++b) if(right_needed[b])
-                insertions[b*ni+k]=suffix*model.operators[b]*path.prefix[k];
-            if(k) suffix=suffix*path.steps[k-1];
-        }
-    }
-    std::vector<Matrix> transformed(nc);
-    BasicSample<Correlations> sample{std::move(correlations),std::move(magnetization),std::vector<C>(nt),path.partition};
-    const Matrix& density=path.prefix.back();
-    Matrix forward=model.identity,backward=model.identity;
-    const double dt=p.delta_real_t/double(p.real_time_substeps);
-    Matrix boundary;
-    if(nt>1) boundary=exponential(C(0,-dt/4.)*node_h(Sector::Nu,0,false));
+    ContourMeasurement<Correlations> measurement(model,p,l,nt);
+    if(!reuse_insertions)measurement.prepare_insertions(path,insertions);
+    measurement.sample.partition=path.partition;
+    RealTimePrefix prefix(model,p,l,field,mean,0);
     for(size_t t=0;t<nt;++t) {
-        if(t) for(size_t j=0;j<p.real_time_substeps;++j) {
-            size_t micro=(t-1)*p.real_time_substeps+j;
-            Matrix eta=node_h(Sector::Eta,micro,true);
-            const double fraction=(double(j)+.5)/double(p.real_time_substeps);
-            for(size_t a=0;a<nc;++a)
-                eta+=((1.-fraction)*mean[(t-1)*nc+a]+fraction*mean[t*nc+a])*model.operators[a];
-            const Matrix& left=boundary;
-            Matrix right=exponential(C(0,-dt/4.)*node_h(Sector::Nu,micro+1,false));
-            Matrix u=right*exponential(C(0,-dt)*eta)*left;
-            Matrix b=left*exponential(C(0,dt)*eta)*right;
-            forward=u*forward; backward=backward*b;
-            boundary=std::move(right);
-        }
-        Matrix closed=forward*density*backward;
-        sample.closure[t]=blaze::trace(closed);
-        for(size_t a=0;a<nc;++a) if(left_needed[a])
-            transformed[a]=backward*model.operators[a]*forward;
-        for(size_t i=0;i<model.sites;++i) for(size_t a:sample.magnetization.directions)
-            set_magnetization(sample.magnetization,t,3*i+a,contract(density,transformed[3*i+a]));
-        for(auto ij:sample.correlations.categories) for(auto ab:sample.correlations.directions) {
-            const auto i=ij[0],j=ij[1];
-            const Matrix& insertion=transformed[3*i+ab[0]];
-            for(size_t k=0;k<ni;++k)
-                set_correlation(sample.correlations,t,3*i+ab[0],3*j+ab[1],k,contract(insertions[(3*j+ab[1])*ni+k],insertion));
-        }
+        if(t)prefix.advance(t);
+        measurement.record(t,prefix,path.prefix.back(),insertions);
     }
-    return sample;
+    return std::move(measurement.sample);
+}
+
+RealTimeSample measure_interval_group(const Model& model,const ParameterSpace& p,
+    const std::vector<IntervalGaussianSampler::ContourFieldSample>& fields,
+    const std::vector<size_t>& cuts,const std::vector<C>& mean) {
+    const auto& l=p.real_time_layout;
+    if(fields.empty()||cuts.empty()||cuts.back()!=p.num_RealTimeSteps)
+        throw std::invalid_argument("interval group does not match the measurement grid");
+    ContourMeasurement<ContourCorrelations> measurement(model,p,l,p.num_RealTimeSteps+1);
+    const RealType inverse_count=RealType{1.}/static_cast<RealType>(fields.size());
+    const Matrix zero(model.identity.rows(),model.identity.columns(),C{});
+    Matrix incoming_density;
+    std::vector<Matrix> incoming,thermal_insertions;
+    MatsubaraPath path;
+    size_t start{};
+    for(const size_t end:cuts) {
+        const bool carry=end<p.num_RealTimeSteps;
+        Matrix outgoing_density=zero;
+        std::vector<Matrix> outgoing;
+        if(carry) {
+            outgoing.resize(l.components*l.ni);
+            for(size_t b=0;b<l.components;++b)if(measurement.right_needed[b])
+                for(size_t tau=0;tau<l.ni;++tau)outgoing[b*l.ni+tau]=zero;
+        }
+        for(const auto& draw:fields) {
+            const auto& field=draw.edge_field;
+            if(start==0) {
+                propagate_matsubara(model,p,l,field,mean,&path);
+                measurement.prepare_insertions(path,thermal_insertions);
+                measurement.sample.partition+=inverse_count*path.partition;
+            }
+            const auto& density=start?incoming_density:path.prefix.back();
+            const auto& insertions=start?incoming:thermal_insertions;
+            RealTimePrefix prefix(model,p,l,field,mean,start);
+            if(start==0)measurement.record<true>(0,prefix,density,insertions,inverse_count);
+            for(size_t t=start+1;t<=end;++t) {
+                prefix.advance(t);
+                measurement.record<true>(t,prefix,density,insertions,inverse_count);
+            }
+            if(carry) {
+                outgoing_density+=inverse_count*(prefix.forward*density*prefix.backward);
+                for(size_t b=0;b<l.components;++b)if(measurement.right_needed[b])
+                    for(size_t tau=0;tau<l.ni;++tau) {
+                        const size_t i=b*l.ni+tau;
+                        outgoing[i]+=inverse_count*(prefix.forward*insertions[i]*prefix.backward);
+                    }
+            }
+        }
+        incoming_density=std::move(outgoing_density);
+        incoming=std::move(outgoing);
+        start=end;
+    }
+    return std::move(measurement.sample);
 }
 
 template<class Correlations>

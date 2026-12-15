@@ -18,6 +18,9 @@ struct BasicSample {
 };
 using PreparationSample=BasicSample<MatsubaraCorrelations>;
 using RealTimeSample=BasicSample<ContourCorrelations>;
+RealTimeSample measure_interval_group(const Model&,const ParameterSpace&,
+    const std::vector<spinDMFT::Functions::IntervalGaussianSampler::ContourFieldSample>&,
+    const std::vector<size_t>& cuts,const std::vector<C>& mean);
 struct MatsubaraPath {
     std::vector<Matrix> steps,prefix;
     C partition{};
