@@ -17,9 +17,10 @@ ROOT = Path(__file__).resolve().parent
 TIMING = ROOT / "Timing/afm_seeded"
 BETAS = (.2, .5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5)
 CASES = {"field_x": ("D", "x", .5), "zero_z": ("C", "z", 0.)}
+DEFAULT_MH_STEP_SIZE = 0.3
 
 
-def common(size, case, beta):
+def common(size, case, beta, mh_step_size=DEFAULT_MH_STEP_SIZE):
     symmetry, axis, field = CASES[case]
     return [
         f"--config=Cubic_3D_N={size}_NN_J=0.40825", "--project=CubicLattice",
@@ -28,7 +29,7 @@ def common(size, case, beta):
         f"--initialMomentAxis={axis}", "--numImagTimeSteps=50",
         "--numRealTimeSteps=120", "--Tmax=8", "--realTimeSubsteps=1",
         "--timeTranslationInvariant=true", "--samplingStrategy=pcn",
-        "--mhStepSize=0.3", "--numSamplesPerSet=1", "--numBlocks=32",
+        f"--mhStepSize={mh_step_size}", "--numSamplesPerSet=1", "--numBlocks=32",
     ]
 
 
@@ -126,6 +127,8 @@ def main():
     parser.add_argument("--task", type=int)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--ranks", type=int, default=16)
+    parser.add_argument("--mh-step-size", type=float, default=DEFAULT_MH_STEP_SIZE,
+                        help="pCN proposal step size for a sweep task (default: %(default)s)")
     parser.add_argument("--executable", type=Path, default=ROOT / "executable_DOUBLE.out")
     args = parser.parse_args()
     executable = args.executable.resolve()
@@ -145,13 +148,18 @@ def main():
         raise RuntimeError(f"Timing plan is {row['status']}")
     if args.ranks < 1:
         parser.error("--ranks must be positive")
+    if not 0 < args.mh_step_size <= 1:
+        parser.error("--mh-step-size must be in (0, 1]")
     size, case = int(row["size"]), row["case"]
+    destination = "Cubic_AFM_seeded_Tmax8"
+    if args.mh_step_size != DEFAULT_MH_STEP_SIZE:
+        destination += f"_mh{args.mh_step_size}"
     command = ["mpirun", "-n", str(args.ranks), str(executable),
-               *common(size, case, BETAS[args.task // 4]), "--mhBurnIn=100",
+               *common(size, case, BETAS[args.task // 4], args.mh_step_size), "--mhBurnIn=100",
                f"--numSamplesPerCore={row['samples']}",
                f"--preparationSamplesPerCore={row['preparation_samples']}",
                "--iterlimit=10", "--preparationIterlimit=20", "--reliterror=5",
-               f"--dstproject=Cubic_AFM_seeded_Tmax8/N{size}/{case}"]
+               f"--dstproject={destination}/N{size}/{case}"]
     print(" ".join(shlex.quote(argument) for argument in command), flush=True)
     if not args.dry_run:
         for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
